@@ -67,7 +67,8 @@ npm run dev        # then open http://localhost:5173/overlay.html
 ```
 
 `npm run build` makes the site in `dist/`; `npm run check` type-checks; `npm test` runs the offline checks; `npm run test:browser`
-runs the browser checks (it needs Chrome, and `SHOTS=folder` also saves screenshots). To publish it, make this folder a git
+runs the browser checks (it needs Chrome, and `SHOTS=folder` also saves screenshots); `npm run test:live` runs the same browser
+checks against the published site. To publish it, make this folder a git
 repository with an `origin` on GitHub, enable GitHub Pages for the `gh-pages` branch, and run `npm run deploy`. The bookmark is
 made from wherever the page is served, so nothing else needs setting.
 

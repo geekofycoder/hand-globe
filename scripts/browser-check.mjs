@@ -1,7 +1,8 @@
 // Browser checks, with Chrome and its test camera: the instructions page, the bookmarklet over four kinds of page, and the
 // globe driven by scripted hands. It serves the built site (npm run build first) and some host pages by itself.
 // Run: npm run test:browser      Set CHROME to the path of Chrome if it is not in the usual place.
-// Set SHOTS to a folder to also save screenshots there.
+// Set SHOTS to a folder to also save screenshots there. Set SITE_URL (for example https://geekofycoder.github.io/hand-globe)
+// to run the same checks against a published copy instead of the local build.
 import { chromium } from 'playwright-core';
 import http from 'node:http';
 import zlib from 'node:zlib';
@@ -10,7 +11,7 @@ import { extname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const DIST = fileURLToPath(new URL('../dist/', import.meta.url));
-if (!existsSync(join(DIST, 'overlay.html'))) {
+if (!process.env.SITE_URL && !existsSync(join(DIST, 'overlay.html'))) {
   console.error('There is no build yet. Run `npm run build` first.');
   process.exit(1);
 }
@@ -47,7 +48,7 @@ const host = http.createServer((req, res) => {
 });
 const sitePort = await listen(site);
 const hostPort = await listen(host);
-const SITE = `http://localhost:${sitePort}`;
+const SITE = (process.env.SITE_URL ?? `http://localhost:${sitePort}`).replace(/\/$/, '');
 const HOST = `http://localhost:${hostPort}`;
 
 const browser = await chromium.launch({ executablePath: CHROME, headless: true, args: ['--use-fake-device-for-media-stream', '--use-fake-ui-for-media-stream'] });
@@ -67,7 +68,15 @@ const open = async (url, opts = {}) => {
 const shot = async (p, name) => {
   if (SHOTS) await p.screenshot({ path: join(SHOTS, `${name}.png`) });
 };
-const frameOf = (p) => p.frames().find((f) => f.url().includes('overlay.html'));
+/** The frame the bookmark added. Over a network its address is not set the instant the element exists, so wait for it. */
+const frameOf = async (p) => {
+  for (let i = 0; i < 150; i++) {
+    const f = p.frames().find((x) => x !== p.mainFrame() && x.url().includes('overlay.html'));
+    if (f) return f;
+    await p.waitForTimeout(100);
+  }
+  throw new Error('The globe frame never loaded.');
+};
 const waitIn = (frame, fn, arg, timeout = 30000) => frame.waitForFunction(fn, arg, { timeout, polling: 100 }).then(() => true, () => false);
 const globeIs = (frame, modes) => waitIn(frame, (m) => m.includes(document.getElementById('app')?.dataset.globe), modes);
 
@@ -188,7 +197,7 @@ try {
     });
     check(`[${route}] a full-window frame, camera allowed, clicks passing through`, geo.w === 1280 && geo.h === 720 && geo.pe === 'none' && geo.allow === 'camera');
     check(`[${route}] the page gets two buttons: How to use, and Close globe`, geo.buttons.includes('How to use') && geo.buttons.includes('Close globe') && !geo.buttons.includes('Show me how'));
-    const frame = frameOf(p);
+    const frame = await frameOf(p);
     check(`[${route}] the camera starts inside the frame`, await waitIn(frame, () => document.getElementById('app')?.dataset.source === 'camera'));
     const px = await pixel(p, 1000, 40);
     check(`[${route}] the page shows through the frame`, px.slice(0, 3).join() === '192,57,43', px.join());
@@ -246,7 +255,7 @@ try {
     const { ctx, p } = await open(`${HOST}/plain`);
     await p.evaluate(bookmarkletCode(`${SITE}/overlay.html`));
     await p.waitForSelector('#hand-globe-frame');
-    const frame = frameOf(p);
+    const frame = await frameOf(p);
     await waitIn(frame, () => document.getElementById('app')?.dataset.source === 'camera');
     await play(frame, await cameraAspectOf(frame), OPEN_L, OPEN_R, 3.4);
     const g = await frame.evaluate(() => document.getElementById('app').dataset.globe);
@@ -268,7 +277,7 @@ try {
     const { ctx, p } = await open(`${HOST}/nocam`);
     await p.evaluate(bookmarkletCode(`${SITE}/overlay.html`));
     await p.waitForSelector('#hand-globe-frame');
-    const frame = frameOf(p);
+    const frame = await frameOf(p);
     check('[nocam] a site that forbids the camera to frames: the globe says so', await waitIn(frame, () => /does not allow embedded pages to use the camera/.test(document.querySelector('.gl-error')?.textContent ?? ''), null, 15000));
     const text = await frame.evaluate(() => document.querySelector('.gl-error').textContent);
     check('[nocam] and does not point at features that no longer exist', !/Show me how|full-page|demo/i.test(text), text);
@@ -281,7 +290,7 @@ try {
     const { ctx, p } = await open(`${HOST}/plain`, { viewport: { width: w, height: h } });
     await p.evaluate(testCode);
     await p.waitForSelector('#hand-globe-frame');
-    const frame = frameOf(p);
+    const frame = await frameOf(p);
     await waitIn(frame, () => document.getElementById('app')?.dataset.source === 'camera');
     await p.waitForTimeout(1500);
     const boxes = await frame.evaluate(() => {
