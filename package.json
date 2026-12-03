@@ -1,0 +1,31 @@
+{
+  "name": "hand-globe",
+  "version": "0.0.1",
+  "private": true,
+  "type": "module",
+  "description": "A 3D globe you open, move, resize and spin with your hands, in the browser, with a webcam.",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc --noEmit && vite build",
+    "check": "tsc --noEmit",
+    "preview": "vite preview",
+    "test": "node scripts/check-gestures.mts && node scripts/check-bookmarklet.mts",
+    "test:browser": "node scripts/browser-check.mjs",
+    "deploy": "node scripts/deploy.mjs"
+  },
+  "devDependencies": {
+    "@types/d3-geo": "3.1.1",
+    "@types/geojson": "7946.0.16",
+    "@types/three": "0.187.0",
+    "@types/topojson-client": "3.1.5",
+    "playwright-core": "1.65.2",
+    "typescript": "5.9.3",
+    "vite": "8.3.8"
+  },
+  "dependencies": {
+    "d3-geo": "3.1.2",
+    "three": "0.187.0",
+    "topojson-client": "3.1.0",
+    "world-atlas": "2.0.2"
+  }
+}

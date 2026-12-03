@@ -1,0 +1,197 @@
+/* The globe page, embedded over another page: transparent, so the page shows through round the globe. */
+:root {
+  /* Explicitly light, and the bookmarklet sets the same on its frame, so the browser keeps the background transparent
+     whatever colour scheme the page underneath declares. */
+  color-scheme: light;
+  --accent: #46c2b4;
+  --ink: #ffffff;
+  --ink-soft: rgba(255, 255, 255, 0.74);
+  --panel: rgba(14, 18, 22, 0.96);
+  --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
+}
+
+html,
+body {
+  margin: 0;
+  height: 100%;
+  overflow: hidden;
+  background: transparent;
+  font: 14px/1.4 system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+}
+
+.gl-root {
+  position: fixed;
+  inset: 0;
+}
+
+.gl-shadow,
+.gl-canvas,
+.gl-hud {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+}
+
+/* The camera shows only as a small self-view in the corner, mirrored like a mirror, so you can see where your hands are.
+   The globe and the hand outlines are not mirrored: they are drawn already mirrored. */
+.gl-video {
+  display: none;
+  position: absolute;
+  right: 16px;
+  bottom: 16px;
+  width: 168px;
+  aspect-ratio: 4 / 3;
+  object-fit: cover;
+  transform: scaleX(-1);
+  border-radius: 10px;
+  border: 1px solid rgba(255, 255, 255, 0.4);
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.35);
+  opacity: 0.92;
+  pointer-events: none;
+}
+
+.gl-root[data-source='camera'] .gl-video {
+  display: block;
+}
+
+.gl-card,
+.gl-chip,
+.gl-error {
+  position: absolute;
+  margin: 0;
+  border-radius: 10px;
+  background: var(--panel);
+  color: var(--ink);
+  /* A thin light edge, so a dark panel still stands out from a dark page. */
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  box-shadow: 0 6px 24px rgba(0, 0, 0, 0.32);
+  pointer-events: none;
+}
+
+/* ---- the written instructions ---- */
+
+.gl-card {
+  top: 16px;
+  left: 16px;
+  width: min(310px, calc(100% - 32px));
+  padding: 14px 16px 14px;
+  transition: opacity 200ms var(--ease-out), transform 200ms var(--ease-out), visibility 0s linear 0s;
+}
+
+.gl-card[data-show='false'] {
+  opacity: 0;
+  transform: translateY(-6px);
+  visibility: hidden;
+  transition: opacity 200ms var(--ease-out), transform 200ms var(--ease-out), visibility 0s linear 200ms;
+}
+
+.gl-card h2 {
+  margin: 0 0 10px;
+  font-size: 15px;
+  line-height: 1.3;
+  font-weight: 600;
+}
+
+.gl-card ol {
+  display: grid;
+  gap: 10px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  counter-reset: step;
+}
+
+.gl-card li {
+  position: relative;
+  padding-left: 30px;
+  color: var(--ink-soft);
+  font-size: 13px;
+  counter-increment: step;
+  text-wrap: pretty;
+  transition: color 200ms var(--ease-out);
+}
+
+.gl-card li::before {
+  content: counter(step);
+  position: absolute;
+  left: 0;
+  top: 0;
+  display: grid;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  border: 1px solid rgba(255, 255, 255, 0.5);
+  border-radius: 50%;
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1;
+  transition: background-color 200ms var(--ease-out), border-color 200ms var(--ease-out), color 200ms var(--ease-out);
+}
+
+/* Compact: only the step you are on shows its full text, until the page's How to use button asks for all of it. */
+.gl-card[data-expanded='false'] li:not([aria-current='step']) span {
+  display: none;
+}
+
+.gl-card li strong {
+  display: block;
+  color: var(--ink);
+  font-weight: 600;
+}
+
+.gl-card li[aria-current='step'] {
+  color: var(--ink);
+}
+
+.gl-card li[aria-current='step']::before {
+  border-color: var(--accent);
+  background: var(--accent);
+  color: #06201d;
+}
+
+/* ---- the line under the globe, and errors ---- */
+
+.gl-chip,
+.gl-error {
+  left: 50%;
+  transform: translateX(-50%);
+  max-width: min(560px, max(240px, calc(100vw - 440px)));
+  padding: 8px 14px;
+  text-align: center;
+  text-wrap: balance;
+}
+
+.gl-chip {
+  bottom: 56px;
+}
+
+.gl-chip:empty {
+  display: none;
+}
+
+.gl-error {
+  bottom: 108px;
+  background: #ffb84d;
+  color: #1c1405;
+  font-weight: 600;
+}
+
+.gl-error[hidden] {
+  display: none;
+}
+
+::selection {
+  background: var(--accent);
+  color: #06201d;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .gl-card,
+  .gl-card[data-show='false'],
+  .gl-card li,
+  .gl-card li::before {
+    transition-duration: 0.01ms;
+  }
+}
