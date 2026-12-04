@@ -77,6 +77,15 @@ export function renderInstructions(root: HTMLElement): void {
           <li>Press Show globe in my video, or open it with your hands as above. Type a country in the panel, or pick one with a quick pinch, and a card about it is drawn into your video beside the globe.</li>
         </ol>
         <p class="muted">Your own preview in Meet is a mirror of the video that is sent, so writing in it looks backwards to you and reads correctly to everyone else. The panel shows the same facts for you to read. The hand tracking runs on Meet's page and downloads about 25 MB the first time. Click the bookmark again after a reload or a new meeting.</p>
+        <h3>Present an Excel dashboard in your video</h3>
+        <p>The panel's Dashboard tab puts an Excel file beside you in your video, one sheet at a time, so the call sees you and the numbers together.</p>
+        <ol>
+          <li>Open the Dashboard tab and drop an .xlsx file on the panel (or choose one, or press Try the sample). Each visible sheet becomes a slide. The file is read in your browser and is not uploaded.</li>
+          <li>Press Show dashboard in my video. Use ‹ and › (or the arrow keys) to change sheet.</li>
+          <li>A whole sheet is small on video, so zoom in: press a chart's name to fill the card with that chart, drag the box on the small picture of the sheet, or scroll on it. Size and Left, Centre, Right place the card.</li>
+          <li>What others see, under the controls, is your video as the call sees it, the right way round.</li>
+        </ol>
+        <p class="muted">The numbers are the ones saved in the file; nothing is recalculated. Cells, colours, borders, pictures, text boxes and the usual charts are drawn. Conditional formatting, sparklines and slicers are not yet, and the panel says when a sheet has them. Turn off Meet's background blur or background image while presenting: they may blur the dashboard.</p>
       </section>
 
       <section class="block">

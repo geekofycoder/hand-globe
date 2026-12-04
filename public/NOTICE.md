@@ -23,6 +23,13 @@ published with the site as well as being in the repository.
   Meet, where the hand model runs on the page's own thread: `public/vendor/mediapipe-module/vision_bundle.mjs` and
   `vision_wasm_module_internal.{js,wasm}`, unmodified copies of the files from the same package that the Gesture Reactions for Meet
   project ships.
+- **fflate** by Arjun Barrett (https://github.com/101arrowz/fflate) 0.8.3, MIT licence, text in `LICENSES/fflate-MIT.txt`.
+  Unzips an Excel file in the browser for the Meet dashboard (only its synchronous `unzipSync` is used, which starts no worker).
+- **ssf** by SheetJS (https://github.com/SheetJS/ssf) 0.11.2, Apache-2.0, text in `LICENSES/ssf-Apache-2.0.txt`. Formats numbers
+  and dates with Excel's number formats on the dashboard's slides. Unmodified; `src/sheet/numfmt.ts` adds the format colours and
+  quotes bare symbols before handing a format to it.
+- **The sample dashboard** (`sample-dashboard.xlsx`) is made by this project's `scripts/build-sample-dashboard.py`. Its company,
+  products and numbers are invented.
 - **Hand landmarker model** (Google, Apache-2.0): `public/models/hand_landmarker.task`.
   Source: https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task
   SHA-256 `fbc2a30080c3c557093b5ddfc334698132eb341044ccee322ccf8bcf3607cde1` (as recorded by spatial-mirror, and checked in

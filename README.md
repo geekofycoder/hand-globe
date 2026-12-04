@@ -1,8 +1,9 @@
 # Hand globe
 
 A 3D globe you open from a **bookmark**, on any web page or in your Google Meet video. Turn it with the mouse or with your hands
-(webcam), and click a country to read about it. The camera and the hand tracking run in your browser, and the video is not sent
-anywhere.
+(webcam), and click a country to read about it. In Google Meet the same bookmark can also put an **Excel dashboard** beside you in
+your video, one sheet at a time, zoomed to the chart you are talking about. The camera, the hand tracking and the Excel file all stay
+in your browser; nothing is uploaded.
 
 This is a working version. The gesture settings have **not been tried on real hands**, and the Google Meet part has **not been
 tried in a live call**: everything here was checked with scripted hands, a test camera, and (for Meet) a stand-in page that sends
@@ -65,6 +66,38 @@ call sees it. This is the technique of the sibling project `meet_gesture_reactio
 3. Press **Show globe in my video**, or open it with your hands. Type a country in the panel, or pick one with a tap, and a card
    about it is drawn into the video beside the globe. The panel has size, left/centre/right and "turn slowly" controls, and shows
    the same facts in readable form.
+
+#### An Excel dashboard in your video
+
+The panel has two tabs, **Globe** and **Dashboard**. The Dashboard tab shows an `.xlsx` file in your video:
+
+1. Drop an `.xlsx` on the panel, or press **Choose a file**, or **Try the sample** (a made-up sales dashboard, `public/sample-dashboard.xlsx`).
+   Each visible sheet becomes a slide, in the order of Excel's tabs. Hidden sheets are left out, and the panel names them.
+2. Press **Show dashboard in my video**. The sheet appears on a white card beside you, with its name and number above it. Showing
+   the dashboard puts the globe away, and while the dashboard is on the hands do not open the globe.
+3. **‹ ›** (or the arrow keys, with the panel focused) change sheet.
+4. A whole sheet is small in a video, so zoom in. A button for each chart (named by the heading above it on the sheet) fills the card
+   with that chart and its heading; the small picture of the sheet has a box round what is in the video, which you drag, and you scroll
+   on it to zoom; **Whole sheet** goes back. **Size** and **Left / Centre / Right** place the card (left and right as you see yourself).
+5. **What others see** shows your video as the call sees it, the right way round. It is shown only while something is in the video,
+   and folds away.
+
+What a slide shows: the values Excel saved in the file, formatted as Excel formats them (currencies, percentages, dates, coloured
+`[Red]`/`[Color10]` sections), fonts, fills, borders, merged cells, column widths and row heights, hidden rows and columns, the
+print area when there is one, table styles, pictures (PNG, JPEG, GIF), text boxes and simple shapes (including text linked to a cell),
+and charts: columns and bars (side by side, stacked, 100%), lines, areas, pies and doughnuts, combinations of these with a second axis,
+titles, legends, gridlines, axis formats and data labels. A sheet that is only a chart is a slide too.
+
+What it does not do yet: recalculate anything (the numbers are the last ones Excel saved); conditional formatting (colour scales,
+data bars, icons, highlight rules), sparklines, slicers, form controls, comments, newer chart types (waterfall, funnel, treemap, map),
+scatter, radar and stock charts, and EMF pictures. The panel lists what a sheet has that is not drawn. Fonts Excel uses that the
+browser does not have (Calibri on a Mac) are drawn in a common font narrowed to the same digit width, so numbers fit their cells as in
+Excel. A sheet bigger than 300 rows or 60 columns shows its top-left part and says so. Files over 50 MB are refused. The file is read
+on Meet's own page, so open a big workbook before showing the dashboard: reading it may pause your video for a moment (not measured).
+
+The file is read in the browser that dropped it (`src/sheet/`): unzipped with fflate, its XML read by a small reader of its own
+(Meet's Trusted Types rules refuse the browser's `DOMParser`), each sheet drawn once into a picture at up to 2.5 times Excel's size
+(and halved copies of it), and every camera frame copies the part being shown from the picture nearest the size needed.
 
 How it works: the bookmark downloads `meet.js` as text and runs it from a `blob:` address through a Trusted Types policy, which is
 what Meet's security rules (a `script-src` with a nonce and `'strict-dynamic'`, and `require-trusted-types-for 'script'`) allow.
@@ -151,7 +184,7 @@ and `npm run test:browser` runs the old code, frozen in `scripts/fixtures/`, aga
 
 ## What was tested
 
-`npm test` runs three sets of checks with no browser or camera:
+`npm test` runs four sets of checks with no browser or camera (the fourth, for the dashboard, is described below with the Meet checks):
 
 - **Gestures, the mouse methods and the tap** (`scripts/check-gestures.mts`), with scripted hands at the rates a camera gives
   (tracker results at 15 Hz, frames at 60 Hz): opening, arming, moving and resizing, spinning with either hand in either role, both
@@ -185,11 +218,28 @@ card drawn into the video, scripted hands open it, the camera is let go of when 
 policies. It also checks the panel: a drag moves it by the distance dragged (even a fast flick, which once lost the grab), a click folds
 it, it stays inside the window, the arrow keys move it, and after a reload it is where it was left.
 
+The dashboard (`scripts/check-sheet.mts`, offline, and more of `npm run test:meet`): the XML reader; Excel's number formats and their
+colours; theme colours and tints; column widths in Excel's own pixels; the sample workbook read end to end (the slides in tab order and
+the hidden sheet left out, KPI cards as Excel shows them, fills from column styles, merged ranges, the combination chart with a second
+axis, chart numbers from the chart's saved numbers and, with those removed, from the cells; the doughnut, the bar chart reading a
+hidden sheet, the stacked chart, the picture, the text box, the chart sheet); small hand-made workbooks for rich text, inline strings,
+booleans, errors, very hidden sheets, hidden rows and columns, print areas, big sheets cut to fit, and table styles; and files that are
+not workbooks (text, an old `.xls`, a zip without a workbook, a damaged zip). On the Meet stand-in: the tab, the sample, the slide
+names and chart names, the thumbnail, the card in the sent video (its shape, its paper and title band, and the right way round: the
+logo at the right end of the title band), the default side, the preview, next and previous with wrap-round, the arrow keys, zooming to a
+chart, the zoom slider, dragging and scrolling on the thumbnail, size and place, that the hands' open gesture does not open the globe
+over it, a wrong file refused while the open slides stay, a file chosen with the file box and one dropped on the panel, the time it adds
+to a frame, and hiding it. Three of these checks were run against a deliberately broken build (the hands not kept from the globe, and
+left and right swapped) and failed as they should.
+
 **Not tested:** real hands in front of a real webcam (the thresholds, and the quick-pinch tap, are first guesses); a live Google Meet
 call (Meet may differ from what its landing page sends, and from the stand-in in ways that matter); that Meet's own self-view and
 sending path accept the stand-in track in every case (backgrounds and effects may hide the globe); the real camera prompt (the test
 camera accepts automatically); a rendered check that a swipe to the right turns the globe to the right (only the sign of the speed is
-checked); touch screens; other browsers; and the CPU cost on a call of a main-thread hand model.
+checked); touch screens; other browsers; and the CPU cost on a call of a main-thread hand model. For the dashboard: a file saved by
+Excel itself (the sample is written by XlsxWriter, which writes the same format, and the automated save through Excel on the build
+machine was refused), files from other tools (Google Sheets, LibreOffice, Numbers), a live call (whether the card stays readable after
+Meet's compression, and whether background effects blur it), and very large workbooks in a call.
 
 ## Layout
 
@@ -202,9 +252,16 @@ checked); touch screens; other browsers; and the CPU cost on a call of a main-th
   `world.ts` (the one map), `guidance.ts` (the instructions, written once), `synthetic.ts` (scripted hands for the checks),
   `earth.ts` (the Earth's picture), `scene.ts` (the globe in three.js), `highlight.ts` (the picked country), `card.ts` (the card, on
   the page and drawn into video), `hud.ts` (hand outlines), `app.ts` (ties it together on a page)
-- `src/meet/`: `main.ts` (the globe in a Meet video), `camera.ts` (wrapping the camera), `hand-model.ts` (MediaPipe on the page's
-  thread), `panel.ts` (the panel), `draw-card.ts`
+- `src/meet/`: `main.ts` (the globe and the dashboard in a Meet video), `camera.ts` (wrapping the camera), `hand-model.ts` (MediaPipe
+  on the page's thread), `panel.ts` (the panel and its tabs), `deck.ts` (the dashboard's slides, zoom and card), `deck-panel.ts` (the
+  Dashboard tab), `draw-card.ts`
+- `src/sheet/`: reading an `.xlsx` into slides and drawing them: `read.ts` (the workbook, sheets, styles, drawings), `chart.ts` (one
+  chart), `xml.ts` (a small XML reader), `numfmt.ts` (Excel's number formats), `color.ts` (theme and palette colours), `types.ts`,
+  `draw-sheet.ts` and `draw-chart.ts` (painting), `fonts.ts` (fonts that are missing)
+- `dev/slides.html`: development only, not built: every slide of a workbook on one page (`npm run dev`, then `/dev/slides.html`, or
+  `?file=/your.xlsx` for a file in `public/`)
 - `src/capture/`, `src/common/`: the camera, the tracker client, and shared hand input (from the sibling `knot_trainer` project)
 - `public/`: the hand worker, the hand model and the tracker runtime (and, for Meet, the module build of it in `vendor/mediapipe-module/`)
-- `scripts/`: the checks, the country data builder and the deploy script
+- `scripts/`: the checks, the country data builder, the deploy script, and `build-sample-dashboard.py` (`npm run sample`; needs
+  Python with XlsxWriter and Pillow; the built file is committed)
 - `public/NOTICE.md`, `public/LICENSES/`: third-party material and the text of each licence (published with the site)

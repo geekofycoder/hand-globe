@@ -1,0 +1,419 @@
+// The dashboard in your Meet video. A dropped .xlsx becomes slides (one per visible sheet, see ../sheet/read.ts). Each slide is
+// drawn once into a picture; while the dashboard is on, every camera frame gets the part of the current slide being shown,
+// on a white card beside you. The part shown is the "crop": the whole sheet, or a zoomed-in piece of it such as one chart.
+//
+// Placement follows the globe's rule: "Left" means on your left as you see yourself in Meet's mirrored preview. The video that
+// is sent is not mirrored, so there the card sits on the other side, and its writing reads the right way for everyone else.
+
+import { readWorkbook, WorkbookError } from '../sheet/read.ts';
+import { decodePictures, drawSlide, slideScale } from '../sheet/draw-sheet.ts';
+import type { Rect, Slide } from '../sheet/types.ts';
+
+export type Place = 'left' | 'centre' | 'right';
+
+export interface DeckSlideInfo {
+  name: string;
+  kind: Slide['kind'];
+  width: number;
+  height: number;
+  charts: { label: string; rect: Rect }[];
+  missing: string[];
+  truncated: boolean;
+}
+
+export interface DeckInfo {
+  state: 'empty' | 'reading' | 'ready' | 'error';
+  file: string;
+  error: string;
+  slides: DeckSlideInfo[];
+  skipped: { name: string; why: string }[];
+  index: number;
+  visible: boolean;
+  /** The part of the current slide being shown, in slide pixels (where it is going, not where an animation is now). */
+  crop: Rect | null;
+  zoom: number;
+  size: number;
+  place: Place;
+  /** The current slide's picture, for the panel's thumbnail; null while it is being drawn. */
+  picture: ImageBitmap | null;
+  pictureScale: number;
+}
+
+interface Rendered {
+  levels: { bitmap: ImageBitmap; scale: number }[];
+}
+
+const MAX_FILE = 50 * 1024 * 1024;
+const MAX_ZOOM = 8;
+const CACHE = 5;
+
+export class Deck {
+  private slides: Slide[] = [];
+  private skipped: { name: string; why: string }[] = [];
+  private rendered = new Map<number, Rendered>();
+  private rendering = new Map<number, Promise<Rendered | null>>();
+  private state: DeckInfo['state'] = 'empty';
+  private error = '';
+  private file = '';
+  private index = 0;
+  private target: Rect = { x: 0, y: 0, w: 1, h: 1 };
+  private crop: Rect = { x: 0, y: 0, w: 1, h: 1 };
+  private size = 0.8;
+  private place: Place = 'right';
+  visible = false;
+  private alpha = 0;
+  private last = 0;
+  private reduce: boolean;
+  private onChange: () => void;
+  /** Where the card was last drawn in the video frame, in frame pixels (for the checks). */
+  lastCard: Rect | null = null;
+
+  constructor(onChange: () => void, reduceMotion: boolean) {
+    this.onChange = onChange;
+    this.reduce = reduceMotion;
+  }
+
+  // ------------------------------------------------------------------ opening a file
+
+  async open(bytes: Uint8Array, name: string): Promise<void> {
+    this.file = name;
+    if (bytes.byteLength > MAX_FILE) return this.fail(`${name} is larger than 50 MB. Save a copy with only the dashboard sheets and try that.`);
+    const before = this.state;
+    this.state = 'reading';
+    this.error = '';
+    this.onChange();
+    await new Promise((r) => setTimeout(r, 0)); // let the panel say "Reading" before the work starts
+    let slides: Slide[];
+    let skipped: { name: string; why: string }[];
+    try {
+      const deck = readWorkbook(bytes);
+      slides = deck.slides;
+      skipped = deck.skipped;
+    } catch (error) {
+      this.state = before === 'ready' ? 'ready' : 'error';
+      return this.fail(`${name}: ${error instanceof WorkbookError ? error.message : `the file could not be read (${(error as Error).message}).`}`);
+    }
+    if (!slides.length) {
+      this.state = before === 'ready' ? 'ready' : 'error';
+      return this.fail(`${name}: ${skipped.length ? 'every sheet in this file is hidden, so there is nothing to show.' : 'this file has no sheets to show.'}`);
+    }
+    for (const r of this.rendered.values()) for (const l of r.levels) l.bitmap.close();
+    this.rendered.clear();
+    this.rendering.clear();
+    this.slides = slides;
+    this.skipped = skipped;
+    this.index = 0;
+    this.home(true);
+    this.state = 'ready';
+    this.onChange();
+    await this.ensure(0);
+    void this.ensure(1);
+    this.onChange();
+  }
+
+  /** A file that cannot be shown. One already open stays open (a wrong file dropped mid-call should not take the slides away). */
+  private fail(message: string): void {
+    this.state = this.slides.length ? 'ready' : 'error';
+    this.error = message;
+    this.onChange();
+  }
+
+  /** Draws a slide into pictures at a few sizes (each half the last), so the video can always copy from one near its size. */
+  private ensure(i: number): Promise<Rendered | null> {
+    const done = this.rendered.get(i);
+    if (done) return Promise.resolve(done);
+    const busy = this.rendering.get(i);
+    if (busy) return busy;
+    const slide = this.slides[i];
+    if (!slide) return Promise.resolve(null);
+    const job = (async (): Promise<Rendered | null> => {
+      try {
+        const scale = slideScale(slide, 12_000_000);
+        const pictures = await decodePictures(slide);
+        const canvas = new OffscreenCanvas(Math.max(1, Math.ceil(slide.width * scale)), Math.max(1, Math.ceil(slide.height * scale)));
+        const ctx = canvas.getContext('2d')!;
+        drawSlide(ctx, slide, scale, pictures);
+        for (const p of pictures.values()) p.close();
+        const levels = [{ bitmap: canvas.transferToImageBitmap(), scale }];
+        while (levels[levels.length - 1].bitmap.width > 700 && levels.length < 4) {
+          const prev = levels[levels.length - 1];
+          const bitmap = await createImageBitmap(prev.bitmap, { resizeWidth: Math.round(prev.bitmap.width / 2), resizeHeight: Math.round(prev.bitmap.height / 2), resizeQuality: 'high' });
+          levels.push({ bitmap, scale: prev.scale / 2 });
+        }
+        if (this.slides[i] !== slide) {
+          for (const l of levels) l.bitmap.close();
+          return null; // another file was opened meanwhile
+        }
+        const r = { levels };
+        this.rendered.set(i, r);
+        this.evict();
+        return r;
+      } catch (error) {
+        console.warn('[Hand globe] A slide could not be drawn.', error);
+        return null;
+      } finally {
+        this.rendering.delete(i);
+        this.onChange();
+      }
+    })();
+    this.rendering.set(i, job);
+    return job;
+  }
+
+  /** Keeps only the slides near the current one in memory. */
+  private evict(): void {
+    if (this.rendered.size <= CACHE) return;
+    const far = [...this.rendered.keys()].sort((a, b) => Math.abs(b - this.index) - Math.abs(a - this.index));
+    for (const k of far.slice(0, this.rendered.size - CACHE)) {
+      for (const l of this.rendered.get(k)!.levels) l.bitmap.close();
+      this.rendered.delete(k);
+    }
+  }
+
+  // ------------------------------------------------------------------ what the panel and the hands do
+
+  show(): void {
+    if (this.state !== 'ready') return;
+    this.visible = true;
+    this.onChange();
+  }
+
+  hide(): void {
+    this.visible = false;
+    this.onChange();
+  }
+
+  goTo(i: number): void {
+    if (!this.slides.length) return;
+    const n = this.slides.length;
+    this.index = ((i % n) + n) % n;
+    this.home(true);
+    void this.ensure(this.index).then(() => {
+      void this.ensure(this.index + 1);
+      void this.ensure(this.index - 1);
+    });
+    this.onChange();
+  }
+
+  next(): void {
+    this.goTo(this.index + 1);
+  }
+
+  prev(): void {
+    this.goTo(this.index - 1);
+  }
+
+  /** The whole sheet. */
+  home(snap = false): void {
+    const s = this.slides[this.index];
+    if (!s) return;
+    this.target = { x: 0, y: 0, w: s.width, h: s.height };
+    if (snap) this.crop = { ...this.target };
+    this.onChange();
+  }
+
+  /** One chart on the slide, with a little room round it. */
+  zoomToChart(n: number): void {
+    const s = this.slides[this.index];
+    const charts = s ? chartsOf(s) : [];
+    const c = charts[n];
+    if (!s || !c) return this.home();
+    const pad = Math.max(8, Math.min(c.rect.w, c.rect.h) * 0.04);
+    this.target = this.clamp({ x: c.rect.x - pad, y: c.rect.y - pad, w: c.rect.w + pad * 2, h: c.rect.h + pad * 2 });
+    this.onChange();
+  }
+
+  /** How far in: 1 is the whole sheet's width; the crop keeps its shape and its middle. */
+  zoomTo(z: number, around?: { x: number; y: number }): void {
+    const s = this.slides[this.index];
+    if (!s) return;
+    z = Math.max(1, Math.min(MAX_ZOOM, z));
+    const aspect = this.target.w / this.target.h;
+    let w = s.width / z;
+    let h = w / aspect;
+    if (h > s.height) {
+      h = s.height;
+      w = h * aspect;
+    }
+    const at = around ?? { x: this.target.x + this.target.w / 2, y: this.target.y + this.target.h / 2 };
+    // keep the point under the pointer where it is in the crop
+    const ux = (at.x - this.target.x) / this.target.w;
+    const uy = (at.y - this.target.y) / this.target.h;
+    this.target = this.clamp({ x: at.x - ux * w, y: at.y - uy * h, w, h });
+    this.onChange();
+  }
+
+  zoomBy(factor: number, around?: { x: number; y: number }): void {
+    this.zoomTo(this.zoom() * factor, around);
+  }
+
+  /** Moves the crop so its middle is at this point of the slide. */
+  centreOn(x: number, y: number): void {
+    this.target = this.clamp({ ...this.target, x: x - this.target.w / 2, y: y - this.target.h / 2 });
+    this.onChange();
+  }
+
+  panBy(dx: number, dy: number): void {
+    this.target = this.clamp({ ...this.target, x: this.target.x + dx, y: this.target.y + dy });
+    this.onChange();
+  }
+
+  setSize(size: number): void {
+    this.size = Math.max(0.3, Math.min(0.96, size));
+    this.onChange();
+  }
+
+  setPlace(place: Place): void {
+    this.place = place;
+    this.onChange();
+  }
+
+  zoom(): number {
+    const s = this.slides[this.index];
+    return s ? s.width / this.target.w : 1;
+  }
+
+  private clamp(r: Rect): Rect {
+    const s = this.slides[this.index];
+    if (!s) return r;
+    let { w, h } = r;
+    const aspect = w / h;
+    if (w > s.width) {
+      w = s.width;
+      h = w / aspect;
+    }
+    if (h > s.height) {
+      h = s.height;
+      w = h * aspect;
+    }
+    const x = Math.max(0, Math.min(s.width - w, r.x));
+    const y = Math.max(0, Math.min(s.height - h, r.y));
+    return { x, y, w, h };
+  }
+
+  info(): DeckInfo {
+    const r = this.rendered.get(this.index);
+    const top = r?.levels[0];
+    return {
+      state: this.state,
+      file: this.file,
+      error: this.error,
+      slides: this.slides.map((s) => ({ name: s.name, kind: s.kind, width: s.width, height: s.height, charts: chartsOf(s).map((c) => ({ label: c.label, rect: c.rect })), missing: s.missing, truncated: s.truncated })),
+      skipped: this.skipped,
+      index: this.index,
+      visible: this.visible,
+      crop: this.slides.length ? { ...this.target } : null,
+      zoom: this.zoom(),
+      size: this.size,
+      place: this.place,
+      picture: top?.bitmap ?? null,
+      pictureScale: top?.scale ?? 1,
+    };
+  }
+
+  /** Whether there is anything to draw on this frame (it is showing, or still fading out). */
+  drawing(): boolean {
+    return this.visible || this.alpha > 0.001;
+  }
+
+  // ------------------------------------------------------------------ every video frame
+
+  /**
+   * Draws the card onto a video frame that already holds the camera picture. `width` and `height` are the frame's pixels.
+   * Returns false when nothing was drawn.
+   */
+  draw(ctx: OffscreenCanvasRenderingContext2D, width: number, height: number, now: number): boolean {
+    const dt = this.last ? Math.min(100, now - this.last) : 16;
+    this.last = now;
+    const fade = this.reduce ? 1 : 1 - Math.exp(-dt / 70);
+    this.alpha += ((this.visible ? 1 : 0) - this.alpha) * fade;
+    if (this.reduce) this.alpha = this.visible ? 1 : 0;
+    if (this.alpha < 0.001) {
+      this.lastCard = null;
+      return false;
+    }
+    const slide = this.slides[this.index];
+    const r = this.rendered.get(this.index);
+    if (!slide || !r) return false;
+    // ease the crop toward where it is going
+    const k = this.reduce ? 1 : 1 - Math.exp(-dt / 90);
+    this.crop = {
+      x: this.crop.x + (this.target.x - this.crop.x) * k,
+      y: this.crop.y + (this.target.y - this.crop.y) * k,
+      w: this.crop.w + (this.target.w - this.crop.w) * k,
+      h: this.crop.h + (this.target.h - this.crop.h) * k,
+    };
+    const crop = this.crop;
+
+    // the card's size: `size` of the frame's height, unless that makes it too wide
+    const margin = Math.round(height * 0.04);
+    let H = height * this.size;
+    let W = H * (crop.w / crop.h);
+    const maxW = width - margin * 2;
+    if (W > maxW) {
+      W = maxW;
+      H = W / (crop.w / crop.h);
+    }
+    // Left and Right are as the person sees themselves (a mirror), so in the sent video they swap
+    const x = this.place === 'centre' ? (width - W) / 2 : this.place === 'left' ? width - margin - W : margin;
+    const y = (height - H) / 2;
+    const card = { x, y, w: W, h: H };
+    this.lastCard = card;
+
+    // the closest picture at least as sharp as the card needs
+    const need = W / crop.w; // frame pixels per slide pixel
+    let level = r.levels[0];
+    for (const l of r.levels) if (l.scale >= need) level = l;
+
+    const radius = Math.max(4, height * 0.012);
+    ctx.save();
+    ctx.globalAlpha = this.alpha;
+    // a soft shadow, drawn as two faint outlines (a real blur costs too much on every frame)
+    ctx.fillStyle = 'rgba(0,0,0,0.10)';
+    roundRect(ctx, x - 3, y - 1, W + 6, H + 7, radius + 3);
+    ctx.fill();
+    ctx.fillStyle = 'rgba(0,0,0,0.12)';
+    roundRect(ctx, x - 1, y, W + 2, H + 3, radius + 1);
+    ctx.fill();
+    ctx.fillStyle = '#FFFFFF';
+    roundRect(ctx, x, y, W, H, radius);
+    ctx.fill();
+    ctx.save();
+    roundRect(ctx, x, y, W, H, radius);
+    ctx.clip();
+    ctx.imageSmoothingEnabled = true;
+    ctx.imageSmoothingQuality = 'high';
+    ctx.drawImage(level.bitmap, crop.x * level.scale, crop.y * level.scale, crop.w * level.scale, crop.h * level.scale, x, y, W, H);
+    ctx.restore();
+
+    // the sheet's name and where it is in the file, small, above the card
+    const label = `${slide.name}  ·  ${this.index + 1} of ${this.slides.length}`;
+    const fs = Math.max(11, Math.round(height * 0.024));
+    ctx.font = `600 ${fs}px "Google Sans", Roboto, system-ui, sans-serif`;
+    const tw = ctx.measureText(label).width;
+    const ph = fs * 1.7;
+    const py = y - ph - fs * 0.45 >= 4 ? y - ph - fs * 0.45 : y + fs * 0.45;
+    const px = x;
+    ctx.fillStyle = 'rgba(32,33,36,0.82)';
+    roundRect(ctx, px, py, tw + fs * 1.4, ph, ph / 2);
+    ctx.fill();
+    ctx.fillStyle = '#FFFFFF';
+    ctx.textBaseline = 'middle';
+    ctx.textAlign = 'left';
+    ctx.fillText(label, px + fs * 0.7, py + ph / 2 + 0.5);
+    ctx.restore();
+    return true;
+  }
+}
+
+function roundRect(ctx: OffscreenCanvasRenderingContext2D, x: number, y: number, w: number, h: number, r: number): void {
+  ctx.beginPath();
+  ctx.roundRect(x, y, w, h, r);
+}
+
+function chartsOf(s: Slide): { label: string; rect: Rect }[] {
+  const out: { label: string; rect: Rect }[] = [];
+  for (const d of s.drawings) if (d.kind === 'chart') out.push({ label: d.label, rect: d.focus });
+  // a sheet that is only a chart does not need "zoom to chart"
+  return s.kind === 'chartsheet' ? [] : out;
+}

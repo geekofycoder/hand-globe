@@ -9,12 +9,13 @@
     "build": "tsc --noEmit && vite build && vite build -c vite.meet.config.ts",
     "check": "tsc --noEmit",
     "preview": "vite preview",
-    "test": "node scripts/check-gestures.mts && node scripts/check-geo.mts && node scripts/check-bookmarklet.mts",
+    "test": "node scripts/check-gestures.mts && node scripts/check-geo.mts && node scripts/check-bookmarklet.mts && node scripts/check-sheet.mts",
     "test:browser": "node scripts/browser-check.mjs",
     "deploy": "node scripts/deploy.mjs",
     "test:live": "SITE_URL=https://geekofycoder.github.io/hand-globe node scripts/browser-check.mjs",
     "data": "node scripts/build-country-data.mjs",
-    "test:meet": "node scripts/meet-check.mjs"
+    "test:meet": "node scripts/meet-check.mjs",
+    "sample": "python3 scripts/build-sample-dashboard.py"
   },
   "devDependencies": {
     "@types/d3-geo": "3.1.1",
@@ -27,6 +28,8 @@
   },
   "dependencies": {
     "d3-geo": "3.1.2",
+    "fflate": "0.8.3",
+    "ssf": "0.11.2",
     "three": "0.187.0",
     "topojson-client": "3.1.0",
     "world-atlas": "2.0.2"

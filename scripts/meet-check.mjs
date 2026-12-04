@@ -214,6 +214,153 @@ try {
   check('meet: and it is in the video', byHands.blue > 15000, `${byHands.blue} blue pixels`);
   await shot('meet-hands');
 
+  // ---- the dashboard: an Excel file as slides in the video
+  const dbg = async () => (await debug()).deck;
+  const tab = (name) => p.evaluate((n) => [...document.getElementById('hand-globe-panel').shadowRoot.querySelectorAll('.tab')].find((b) => b.textContent === n).click(), name);
+  const inPane = (fn, arg) => p.evaluate(fn, arg);
+  const clickIn = (pane, text) => p.evaluate(([pn, t]) => [...document.getElementById('hand-globe-panel').shadowRoot.querySelectorAll(`#pane-${pn} button`)].find((b) => b.textContent === t)?.click(), [pane, text]);
+  // pixels of the sent video inside a rectangle: how many are light (paper), navy (the sample's title band), and where its blue logo is
+  const region = (r) => p.evaluate((r) => {
+    const v = document.getElementById('v');
+    const c = document.createElement('canvas');
+    c.width = v.videoWidth;
+    c.height = v.videoHeight;
+    const x = c.getContext('2d');
+    x.drawImage(v, 0, 0);
+    const X = Math.max(0, Math.round(r.x)), Y = Math.max(0, Math.round(r.y)), W = Math.min(c.width - X, Math.round(r.w)), H = Math.min(c.height - Y, Math.round(r.h));
+    const d = x.getImageData(X, Y, W, H).data;
+    let light = 0, navy = 0, logo = 0, logoX = 0, green = 0, orange = 0;
+    for (let i = 0; i < d.length; i += 4) {
+      const R = d[i], G = d[i + 1], B = d[i + 2];
+      if (R > 225 && G > 225 && B > 225) light++;
+      if (Math.abs(R - 31) < 16 && Math.abs(G - 42) < 16 && Math.abs(B - 68) < 18) navy++;
+      if (Math.abs(R - 47) < 30 && Math.abs(G - 111) < 30 && Math.abs(B - 222) < 30) { logo++; logoX += ((i / 4) % W) / W; }
+      if (Math.abs(R - 30) < 26 && Math.abs(G - 142) < 26 && Math.abs(B - 90) < 26) green++;
+      if (Math.abs(R - 242) < 26 && Math.abs(G - 169) < 30 && Math.abs(B - 59) < 30) orange++;
+    }
+    const n = d.length / 4;
+    return { n, light: light / n, navy, logo, logoX: logo ? logoX / logo : null, green, orange, w: c.width, h: c.height };
+  }, r);
+
+  await tab('Dashboard');
+  check('dashboard: the Dashboard tab shows a place to drop an Excel file, with a sample to try', await inPane(() => { const r = document.getElementById('hand-globe-panel').shadowRoot; return !r.querySelector('#pane-dashboard').hidden && r.querySelector('#pane-globe').hidden && !r.querySelector('.drop').hidden && /Drop an Excel file here/.test(r.querySelector('.drop').textContent); }));
+  await clickIn('dashboard', 'Try the sample');
+  check('dashboard: "Try the sample" downloads the sample workbook and makes one slide per visible sheet; the hidden sheet is left out', await waitFor(p, () => window.__handGlobeDebug?.().deck.state === 'ready' && window.__handGlobeDebug().deck.rendered), JSON.stringify(await dbg()));
+  const d0 = await dbg();
+  check('dashboard: the slides are the sheets in Excel\'s order (Dashboard, Regions, Monthly, and the chart sheet), and the hidden sheet is named as left out', JSON.stringify(d0.slides) === JSON.stringify(['Dashboard', 'Regions', 'Monthly', 'Revenue trend']) && JSON.stringify(d0.skipped) === JSON.stringify(['Lists']), `${d0.slides} / ${d0.skipped}`);
+  check('dashboard: each chart can be zoomed to, named by the heading above it on the sheet', JSON.stringify(d0.charts) === JSON.stringify(['Revenue and margin by month', 'Revenue by region, Q3', 'Top products by revenue, Q3', 'New and returning customers']), JSON.stringify(d0.charts));
+  check('dashboard: the panel shows the sheet as a thumbnail (it is not blank)', await inPane(() => { const c = document.getElementById('hand-globe-panel').shadowRoot.querySelector('.thumb'); const d = c.getContext('2d').getImageData(0, 0, c.width, c.height).data; let navy = 0; for (let i = 0; i < d.length; i += 4) if (Math.abs(d[i] - 31) < 16 && Math.abs(d[i + 1] - 42) < 16 && Math.abs(d[i + 2] - 68) < 18) navy++; return c.width > 100 && navy > 200; }));
+
+  const globeWasOpen = (await debug()).visible;
+  await clickIn('dashboard', 'Show dashboard in my video');
+  check('dashboard: "Show" puts it in the video, and puts the globe away (one at a time)', globeWasOpen && (await waitFor(p, () => window.__handGlobeDebug?.().deck.visible && window.__handGlobeDebug().visible === false && !!window.__handGlobeDebug().deck.card)));
+  await p.waitForTimeout(900);
+  let d1 = await dbg();
+  let card = d1.card;
+  const inCard = await region({ x: card.x + 4, y: card.y + 4, w: card.w - 8, h: card.h - 8 });
+  check('dashboard: the card is in the sent video: mostly paper-light, with the sample\'s navy title band', inCard.light > 0.45 && inCard.navy > 1500, `light ${(inCard.light * 100).toFixed(0)}%, navy ${inCard.navy} px, card ${Math.round(card.x)},${Math.round(card.y)} ${Math.round(card.w)}x${Math.round(card.h)} of ${inCard.w}x${inCard.h}`);
+  check('dashboard: and its shape is the sheet\'s (1118 x 956 pixels in Excel)', Math.abs(card.w / card.h - 1118 / 956) < 0.02, (card.w / card.h).toFixed(3));
+  // The sent video is not mirrored, so the sheet must read the right way in it: the logo sits at the right end of the title band, as in Excel.
+  const band = await region({ x: card.x, y: card.y, w: card.w, h: card.h * 0.12 });
+  check('dashboard: the sheet is the right way round in the sent video (the logo is at the right of the title band, as in Excel)', band.logo > 100 && band.logoX > 0.8, `logo ${band.logo} px at ${band.logoX?.toFixed(2)} of the width`);
+  check('dashboard: "Right" (the default, as the person sees themselves) puts it on the left of the sent video', card.x < inCard.w * 0.1 && card.x + card.w < inCard.w * 0.75, `x ${Math.round(card.x)}..${Math.round(card.x + card.w)}`);
+  await shot('meet-dashboard');
+
+  // the "What others see" preview in the panel shows the same thing
+  await p.waitForTimeout(400);
+  check('dashboard: the panel\'s "What others see" shows the sent video, card included, the right way round', await inPane(() => { const c = document.getElementById('hand-globe-panel').shadowRoot.querySelector('.preview'); const d = c.getContext('2d').getImageData(0, 0, c.width / 2, c.height).data; let navy = 0; for (let i = 0; i < d.length; i += 4) if (Math.abs(d[i] - 31) < 16 && Math.abs(d[i + 1] - 42) < 16 && Math.abs(d[i + 2] - 68) < 18) navy++; return navy > 40; }));
+
+  // next and previous sheet
+  await clickIn('dashboard', '›');
+  await p.waitForTimeout(700);
+  d1 = await dbg();
+  check('dashboard: › goes to the next sheet, and the card takes that sheet\'s shape (Regions, 777 x 600)', d1.index === 1 && Math.abs(d1.card.w / d1.card.h - 777 / 600) < 0.02, `index ${d1.index}, ${(d1.card.w / d1.card.h).toFixed(3)}`);
+  await clickIn('dashboard', '‹');
+  await clickIn('dashboard', '‹');
+  check('dashboard: ‹ goes back, and from the first sheet it goes round to the last', (await dbg()).index === 3);
+  await p.evaluate(() => document.getElementById('hand-globe-panel').shadowRoot.querySelector('.thumb').focus());
+  await p.keyboard.press('ArrowRight');
+  check('dashboard: with the thumbnail focused, the arrow keys change sheet too (and Meet does not get them)', (await dbg()).index === 0);
+  await shot('meet-dashboard-first');
+
+  // zoom to a chart
+  await clickIn('dashboard', 'Revenue by region, Q3');
+  await p.waitForTimeout(900);
+  d1 = await dbg();
+  card = d1.card;
+  const dough = await region({ x: card.x, y: card.y, w: card.w, h: card.h });
+  // the doughnut is at 595,260 and 470 x 288 on the sheet, under its heading in row 9 (which starts at y 240)
+  check('dashboard: a chart\'s button zooms the card to that chart and its heading: the doughnut\'s green and orange fill the card', d1.crop.x <= 595 && d1.crop.y <= 240 && d1.crop.x + d1.crop.w >= 595 + 470 && d1.crop.y + d1.crop.h >= 260 + 288 && d1.crop.w < 560 && Math.abs(card.w / card.h - d1.crop.w / d1.crop.h) < 0.02 && dough.green > 3000 && dough.orange > 1500 && dough.navy < 2000, `crop ${JSON.stringify(d1.crop)}, green ${dough.green}, orange ${dough.orange}, navy ${dough.navy}, zoom ${d1.zoom.toFixed(2)}`);
+  await shot('meet-dashboard-chart');
+  await clickIn('dashboard', 'Whole sheet');
+  check('dashboard: "Whole sheet" goes back to all of it', Math.abs((await dbg()).zoom - 1) < 0.001);
+
+  // the zoom slider, and dragging and scrolling on the thumbnail
+  await p.evaluate(() => { const r = [...document.getElementById('hand-globe-panel').shadowRoot.querySelectorAll('#pane-dashboard input[type="range"]')][0]; r.value = '3'; r.dispatchEvent(new Event('input', { bubbles: true })); });
+  d1 = await dbg();
+  check('dashboard: the zoom slider zooms in about the middle (3x: a third of the width, centred)', Math.abs(d1.crop.w - 1118 / 3) < 1 && Math.abs(d1.crop.x + d1.crop.w / 2 - 559) < 1, JSON.stringify(d1.crop));
+  const thumbBox = await p.evaluate(() => { const r = document.getElementById('hand-globe-panel').shadowRoot.querySelector('.thumb').getBoundingClientRect(); return { x: r.left, y: r.top, w: r.width, h: r.height }; });
+  const tcx = thumbBox.x + thumbBox.w / 2;
+  const tcy = thumbBox.y + thumbBox.h / 2;
+  await p.mouse.move(tcx, tcy);
+  await p.mouse.down();
+  for (let i = 1; i <= 6; i++) await p.mouse.move(tcx - (thumbBox.w * 0.25 * i) / 6, tcy - (thumbBox.h * 0.2 * i) / 6);
+  await p.mouse.up();
+  const d2 = await dbg();
+  check('dashboard: dragging the box on the thumbnail moves the part shown (up and left here)', d2.crop.x < d1.crop.x - 100 && d2.crop.y < d1.crop.y - 50 && Math.abs(d2.crop.w - d1.crop.w) < 1, `${Math.round(d1.crop.x)},${Math.round(d1.crop.y)} -> ${Math.round(d2.crop.x)},${Math.round(d2.crop.y)}`);
+  await p.mouse.move(tcx, tcy);
+  await p.mouse.wheel(0, 300);
+  await p.waitForTimeout(100);
+  check('dashboard: scrolling on the thumbnail zooms (scrolling down zooms out)', (await dbg()).zoom < d2.zoom - 0.3, `${d2.zoom.toFixed(2)} -> ${(await dbg()).zoom.toFixed(2)}`);
+  await clickIn('dashboard', 'Whole sheet');
+
+  // size and place
+  await p.evaluate(() => { const r = [...document.getElementById('hand-globe-panel').shadowRoot.querySelectorAll('#pane-dashboard input[type="range"]')][1]; r.value = '0.5'; r.dispatchEvent(new Event('input', { bubbles: true })); });
+  await clickIn('dashboard', 'Left');
+  await p.waitForTimeout(500);
+  card = (await dbg()).card;
+  check('dashboard: Size sets the card\'s height (half the frame here), and "Left" puts it on the right of the sent video', Math.abs(card.h - inCard.h * 0.5) < 2 && card.x > inCard.w * 0.5, `h ${Math.round(card.h)} of ${inCard.h}, x ${Math.round(card.x)}`);
+  await clickIn('dashboard', 'Right');
+
+  // hands do not reach the globe while the dashboard is on
+  for (let t = 0; t <= 3.4; t += 0.066) {
+    const hands = [];
+    for (const [label, keys] of [['Left', L], ['Right', R]]) {
+      const k = at(keys, t);
+      if (k) hands.push(poseHand(k.pose, { x: M + k.x, y: k.y }, label, aspect));
+    }
+    await p.evaluate((h) => window.postMessage({ source: 'hand-globe-test', hands: h }, '*'), hands);
+    await p.waitForTimeout(55);
+  }
+  await p.waitForTimeout(400);
+  check('dashboard: while it is on, the two-hand open gesture does not open the globe over it', (await debug()).visible === false && (await dbg()).visible === true);
+
+  // a file chosen with the file box, a wrong file, and a file dropped on the panel
+  const SAMPLE = fileURLToPath(new URL('../public/sample-dashboard.xlsx', import.meta.url));
+  await p.locator('#hand-globe-panel input[type="file"]').setInputFiles({ name: 'notes.xlsx', mimeType: 'application/octet-stream', buffer: Buffer.from('this is not a spreadsheet') });
+  check('dashboard: a file that is not an .xlsx is refused with a plain reason, and the slides already open stay open', await waitFor(p, () => /notes\.xlsx: This is not an \.xlsx file/.test(window.__handGlobeDebug?.().deck.error ?? '')) && (await dbg()).visible && (await dbg()).state === 'ready' && /This is not an .xlsx file/.test(await panelText()), (await dbg()).error);
+  await p.locator('#hand-globe-panel input[type="file"]').setInputFiles(SAMPLE);
+  check('dashboard: an .xlsx chosen with the file box opens, by its own name', await waitFor(p, () => window.__handGlobeDebug?.().deck.file === 'sample-dashboard.xlsx' && window.__handGlobeDebug().deck.state === 'ready' && !window.__handGlobeDebug().deck.error));
+  const b64 = readFileSync(SAMPLE).toString('base64');
+  await p.evaluate((b) => {
+    const bytes = Uint8Array.from(atob(b), (c) => c.charCodeAt(0));
+    const dt = new DataTransfer();
+    dt.items.add(new File([bytes], 'Dropped KPIs.xlsx', { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }));
+    document.getElementById('hand-globe-panel').shadowRoot.querySelector('.panel').dispatchEvent(new DragEvent('drop', { dataTransfer: dt, bubbles: true, cancelable: true }));
+  }, b64);
+  check('dashboard: an .xlsx dropped on the panel opens', await waitFor(p, () => window.__handGlobeDebug?.().deck.file === 'Dropped KPIs.xlsx' && window.__handGlobeDebug().deck.state === 'ready'));
+
+  // what it costs, and putting it away
+  await p.waitForTimeout(1500);
+  const cost = (await debug()).processMs;
+  check('dashboard: drawing it into each frame is cheap (under 8 ms a frame on average here)', cost < 8, `${cost.toFixed(2)} ms`);
+  const withCard = await region({ x: 0, y: 0, w: 2000, h: 2000 });
+  await clickIn('dashboard', 'Hide dashboard');
+  await p.waitForTimeout(800);
+  const without = await region({ x: 0, y: 0, w: 2000, h: 2000 });
+  check('dashboard: "Hide" takes it out of the video again', (await dbg()).visible === false && (await dbg()).card === null && without.navy < withCard.navy / 20, `navy ${withCard.navy} -> ${without.navy}`);
+  await tab('Globe');
+
   // ---- the camera is let go of when Meet stops it, so the light goes off
   await p.evaluate(() => window.camOff());
   check('meet: when Meet stops the camera, the real camera is let go of, and the panel says it is waiting again', await waitFor(p, () => window.__handGlobeDebug?.().camera === false) && (await waitFor(p, () => (document.getElementById('hand-globe-panel')?.shadowRoot?.querySelector('.panel')?.textContent ?? '').includes('Waiting for your camera'))));

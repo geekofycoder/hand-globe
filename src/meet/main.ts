@@ -6,12 +6,17 @@
 // The hands, the gestures, the globe and the facts are the same code as the page bookmark's, so it behaves the same:
 // pinch with both hands together and pull apart to open it, and so on. The panel (panel.ts) does what the mouse does there.
 //
+// The Dashboard tab does the same for an Excel file: each sheet becomes a slide, drawn on a card beside the person (deck.ts).
+// The globe and the dashboard are shown one at a time. While the dashboard is on, the hands are not given to the globe, so a
+// pinch cannot open the globe over the slide.
+//
 // The picture the person sees in Meet is a mirror of the video that is sent. The gestures work in what the person sees. So the
 // globe is drawn in the video at the mirrored place, and turned the opposite way: it is a normal globe, and in the video it
 // turns the way the hand moves (and in the person's own mirror too). Turning it the opposite way also reverses which longitude
 // is in front for a given turn, which is why picking and facing a country go through `framePose` and `mirrorLon` below.
 
 import { prepareCardCanvas } from './draw-card.ts';
+import { Deck } from './deck.ts';
 import { installCamera } from './camera.ts';
 import type { Camera, Pipeline } from './camera.ts';
 import { HandModel } from './hand-model.ts';
@@ -55,6 +60,10 @@ const OPEN_DIAMETER = 0.5;
   let selected: Country | null = null;
   let fact: FactCard | null = null;
   let slowTurn = !reduce;
+
+  const deck = new Deck(() => refresh(), reduce);
+  let processMs = 0;
+  let lastPreview = 0;
 
   const model = new HandModel();
   let scene: GlobeScene | null = null;
@@ -106,7 +115,7 @@ const OPEN_DIAMETER = 0.5;
 
   function feed(hands: RawHandLike[]): void {
     const now = performance.now();
-    rig.push(now, hands);
+    rig.push(now, deck.visible ? [] : hands); // while the dashboard is on, the hands do not reach the globe
     state = machine.update(rig.frame(now));
     handsSeen = hands.length > 0;
     if (handsSeen) handsAt = now;
@@ -138,7 +147,28 @@ const OPEN_DIAMETER = 0.5;
       });
   }
 
+  /** A small copy of what is sent, for the panel, a few times a second while the panel is open. */
+  function preview(source: CanvasImageSource, now: number): void {
+    if (now - lastPreview < 250 || !panel.previewShown()) return;
+    lastPreview = now;
+    const c = panel.preview;
+    const ctx = c.getContext('2d');
+    if (!ctx) return;
+    try {
+      ctx.drawImage(source, 0, 0, c.width, c.height);
+    } catch {
+      // a frame that is already closed: the next one will do
+    }
+  }
+
   function process(p: Pipeline, frame: VideoFrame): VideoFrame {
+    const started = performance.now();
+    const out = compose(p, frame);
+    processMs += (performance.now() - started - processMs) * 0.05;
+    return out;
+  }
+
+  function compose(p: Pipeline, frame: VideoFrame): VideoFrame {
     frames++;
     const width = frame.displayWidth;
     const height = frame.displayHeight;
@@ -151,27 +181,36 @@ const OPEN_DIAMETER = 0.5;
     const now = performance.now();
     tick(now);
     maybeDetect(p, frame, now);
-    if (!scene || (!state.visible && !scene.isFading(false))) return frame; // nothing to draw: the frame goes through untouched
+    const globeDrawing = !!scene && (state.visible || scene.isFading(false));
+    const deckDrawing = deck.drawing();
+    if (!globeDrawing && !deckDrawing) {
+      preview(frame, now);
+      return frame; // nothing to draw: the frame goes through untouched
+    }
 
     if (!p.canvas || p.canvas.width !== width || p.canvas.height !== height) {
       p.canvas = new OffscreenCanvas(width, height);
       p.ctx = p.canvas.getContext('2d', { alpha: false });
-      scene.resize(width, height, 1);
+      scene?.resize(width, height, 1);
     }
     const ctx = p.ctx!;
     ctx.drawImage(frame, 0, 0, width, height);
 
-    // The globe is where the person's hands are in the mirror; the video is not mirrored, so it goes to the other side and turns the other way.
-    const pose = framePose();
-    const centre = { x: pose.cx, y: pose.cy };
-    scene.render({ visible: state.visible, center: centre, diameter: state.diameter, yaw: pose.yaw, tilt: pose.tilt }, now);
-    ctx.drawImage(sceneCanvas, 0, 0, width, height);
-    if (state.visible && selected) {
-      drawHighlight(ctx, pose, height, { selected, hover: null }, now, reduce);
-      if (fact) prepareCardCanvas(ctx, fact, centre.x * height, centre.y * height, (state.diameter / 2) * height, width, height);
+    if (globeDrawing && scene) {
+      // The globe is where the person's hands are in the mirror; the video is not mirrored, so it goes to the other side and turns the other way.
+      const pose = framePose();
+      const centre = { x: pose.cx, y: pose.cy };
+      scene.render({ visible: state.visible, center: centre, diameter: state.diameter, yaw: pose.yaw, tilt: pose.tilt }, now);
+      ctx.drawImage(sceneCanvas, 0, 0, width, height);
+      if (state.visible && selected) {
+        drawHighlight(ctx, pose, height, { selected, hover: null }, now, reduce);
+        if (fact) prepareCardCanvas(ctx, fact, centre.x * height, centre.y * height, (state.diameter / 2) * height, width, height);
+      }
     }
+    if (deckDrawing) deck.draw(ctx, width, height, now);
     const out = new VideoFrame(p.canvas, { timestamp: frame.timestamp, alpha: 'discard' });
     frame.close();
+    preview(p.canvas, now);
     return out;
   }
 
@@ -184,6 +223,7 @@ const OPEN_DIAMETER = 0.5;
           select(null);
           machine.hide();
         } else {
+          deck.hide(); // one at a time
           machine.show(undefined, OPEN_DIAMETER);
         }
         refresh();
@@ -203,6 +243,44 @@ const OPEN_DIAMETER = 0.5;
       },
     },
     allTitles(atlas).map((x) => x.title),
+    {
+      openFile: (file) => {
+        file.arrayBuffer().then(
+          (b) => deck.open(new Uint8Array(b), file.name),
+          () => deck.open(new Uint8Array(0), file.name),
+        );
+      },
+      openSample: () => {
+        fetch(base + 'sample-dashboard.xlsx')
+          .then((r) => {
+            if (!r.ok) throw new Error('HTTP ' + r.status);
+            return r.arrayBuffer();
+          })
+          .then((b) => deck.open(new Uint8Array(b), 'Sample dashboard.xlsx'))
+          .catch((e) => console.warn('[Hand globe] The sample dashboard could not be downloaded.', e));
+      },
+      toggle: () => {
+        if (deck.visible) {
+          deck.hide();
+        } else {
+          if (state.visible) {
+            select(null);
+            machine.hide(); // one at a time
+          }
+          deck.show();
+        }
+        refresh();
+      },
+      prev: () => deck.prev(),
+      next: () => deck.next(),
+      home: () => deck.home(),
+      chart: (i) => deck.zoomToChart(i),
+      zoomTo: (z) => deck.zoomTo(z),
+      zoomBy: (f, at) => deck.zoomBy(f, at),
+      centreOn: (x, y) => deck.centreOn(x, y),
+      size: (s) => deck.setSize(s),
+      place: (where) => deck.setPlace(where),
+    },
   );
 
   function info(): PanelInfo {
@@ -228,10 +306,12 @@ const OPEN_DIAMETER = 0.5;
     } else if (model.state !== 'ready') {
       stateName = 'busy';
       status = 'Loading the hand model…';
+    } else if (deck.visible) {
+      status = 'Dashboard is on';
     } else if (state.visible) {
       status = 'Globe is on';
     }
-    return { state: stateName, status, hint, open: state.visible, size: state.diameter, slowTurn, fact };
+    return { state: stateName, status, hint, open: state.visible, size: state.diameter, slowTurn, fact, deck: deck.info() };
   }
   function refresh(): void {
     panel.update(info());
@@ -262,7 +342,11 @@ const OPEN_DIAMETER = 0.5;
   if (test) {
     w.__handGlobeDebug = () => {
       const p = framePose();
-      return { frames, visible: state.visible, mode: state.mode, yaw: state.yaw, aiming: state.aiming, selected: selected?.name ?? null, model: model.state, delegate: model.delegate, camera: !!camera.newest(), scene: !!scene, facing: lonLatAt(p, p.cx, p.cy) };
+      const d = deck.info();
+      return {
+        frames, visible: state.visible, mode: state.mode, yaw: state.yaw, aiming: state.aiming, selected: selected?.name ?? null, model: model.state, delegate: model.delegate, camera: !!camera.newest(), scene: !!scene, facing: lonLatAt(p, p.cx, p.cy),
+        processMs, deck: { state: d.state, error: d.error, file: d.file, slides: d.slides.map((s) => s.name), charts: d.slides[d.index]?.charts.map((c) => c.label) ?? [], index: d.index, visible: d.visible, crop: d.crop, zoom: d.zoom, size: d.size, place: d.place, rendered: !!d.picture, card: deck.lastCard, skipped: d.skipped.map((k) => k.name) },
+      };
     };
   }
 
