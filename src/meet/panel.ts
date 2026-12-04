@@ -189,7 +189,7 @@ export function createPanel(actions: PanelActions, titles: string[], deckActions
     deckBody.hidden = t !== 'dashboard';
     foot.textContent = t === 'globe'
       ? 'Everyone in the call sees the globe. Your own preview in Meet is a mirror, so writing on it looks backwards.'
-      : 'Your own preview in Meet is a mirror, so the writing looks backwards to you. Others see it the right way round.';
+      : 'Hands: pinch with both hands together, then pull them apart, to open it. Hold up two fingers and move your hand to move it. Pinch with both hands and spread or close them to resize it. While this tab is open, your hands do not reach the globe. Your own preview in Meet is a mirror; others see the writing the right way round.';
   }
 
   // ---- what others see: the video that is sent, not mirrored
@@ -212,6 +212,58 @@ export function createPanel(actions: PanelActions, titles: string[], deckActions
   const previewBlock = el('div', 'preview-block');
   previewBlock.hidden = true; // shown only while something is in the video
   previewBlock.append(previewToggle, preview);
+
+  // The dashboard card can be dragged on the preview, and resized by scrolling on it. The preview is the sent video (not
+  // mirrored), so the card moves the way the mouse does.
+  let deckNow: DeckInfo | null = null;
+  const overCard = (e: PointerEvent | WheelEvent): boolean => {
+    const c = deckNow?.card;
+    const f = deckNow?.frame;
+    if (!deckNow?.visible || !c || !f) return false;
+    const b = preview.getBoundingClientRect();
+    const x = ((e.clientX - b.left) / b.width) * f.w;
+    const y = ((e.clientY - b.top) / b.height) * f.h;
+    return x >= c.x && x <= c.x + c.w && y >= c.y && y <= c.y + c.h;
+  };
+  let previewDrag: { id: number; x: number; y: number } | null = null;
+  preview.addEventListener('pointerdown', (e) => {
+    if (e.button !== 0 || !overCard(e)) return;
+    previewDrag = { id: e.pointerId, x: e.clientX, y: e.clientY };
+    preview.classList.add('dragging');
+    try {
+      preview.setPointerCapture(e.pointerId);
+    } catch {
+      // the pointer is already gone
+    }
+    e.preventDefault();
+  });
+  preview.addEventListener('pointermove', (e) => {
+    if (!previewDrag || e.pointerId !== previewDrag.id) {
+      preview.classList.toggle('over-card', overCard(e));
+      return;
+    }
+    const b = preview.getBoundingClientRect();
+    deckActions.dragBy((e.clientX - previewDrag.x) / b.width, (e.clientY - previewDrag.y) / b.height);
+    previewDrag.x = e.clientX;
+    previewDrag.y = e.clientY;
+  });
+  const endPreviewDrag = (e: PointerEvent): void => {
+    if (previewDrag && e.pointerId === previewDrag.id) {
+      previewDrag = null;
+      preview.classList.remove('dragging');
+    }
+  };
+  preview.addEventListener('pointerup', endPreviewDrag);
+  preview.addEventListener('pointercancel', endPreviewDrag);
+  preview.addEventListener(
+    'wheel',
+    (e) => {
+      if (!overCard(e)) return;
+      e.preventDefault();
+      deckActions.resizeBy(Math.exp(-e.deltaY * 0.0025));
+    },
+    { passive: false },
+  );
 
   const foot = el('p', 'foot');
   const body = el('div', 'body');
@@ -329,6 +381,8 @@ export function createPanel(actions: PanelActions, titles: string[], deckActions
     setTab,
     update(info) {
       deck.update(info.deck);
+      deckNow = info.deck;
+      preview.title = info.deck.visible ? 'Drag the dashboard here to move it. Scroll on it to resize it.' : '';
       previewBlock.hidden = !(info.open || info.deck.visible);
       card.dataset.state = info.state;
       statusText.textContent = info.status;
@@ -437,6 +491,8 @@ const CSS = `
   .preview-label[aria-expanded="false"]::after { content: ' ▸'; }
   .preview-label:hover { color: var(--ink); }
   .preview-label:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
-  .preview { display: block; width: 100%; aspect-ratio: 16 / 9; height: auto; border-radius: 8px; background: #111; }
+  .preview { display: block; width: 100%; aspect-ratio: 16 / 9; height: auto; border-radius: 8px; background: #111; touch-action: none; }
+  .preview.over-card { cursor: grab; }
+  .preview.dragging { cursor: grabbing; }
   @media (prefers-reduced-motion: reduce) { .main, .small, .chip { transition: none; } .main:active, .small:active, .chip:active { transform: none; } }
 `;

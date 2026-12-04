@@ -7,8 +7,9 @@
 // pinch with both hands together and pull apart to open it, and so on. The panel (panel.ts) does what the mouse does there.
 //
 // The Dashboard tab does the same for an Excel file: each sheet becomes a slide, drawn on a card beside the person (deck.ts).
-// The globe and the dashboard are shown one at a time. While the dashboard is on, the hands are not given to the globe, so a
-// pinch cannot open the globe over the slide.
+// The globe and the dashboard are shown one at a time, and the hands go to one of them only: to the dashboard while it is
+// showing or while the Dashboard tab is open (deck-gestures.ts: open, move with two fingers, resize with both hands pinched),
+// otherwise to the globe. Each has its own HandRig; the other one is given no hands, so it cannot open, move or pick.
 //
 // The picture the person sees in Meet is a mirror of the video that is sent. The gestures work in what the person sees. So the
 // globe is drawn in the video at the mirrored place, and turned the opposite way: it is a normal globe, and in the video it
@@ -17,6 +18,8 @@
 
 import { prepareCardCanvas } from './draw-card.ts';
 import { Deck } from './deck.ts';
+import { DeckGestures } from './deck-gestures.ts';
+import type { DeckHands } from './deck-gestures.ts';
 import { installCamera } from './camera.ts';
 import type { Camera, Pipeline } from './camera.ts';
 import { HandModel } from './hand-model.ts';
@@ -53,6 +56,9 @@ const OPEN_DIAMETER = 0.5;
   const reduce = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
   let aspect = 16 / 9;
   let rig = new HandRig(aspect, aspect);
+  let deckRig = new HandRig(aspect, aspect);
+  const deckHands = new DeckGestures();
+  let deckHandMode: DeckHands['mode'] = 'off';
   const machine = new GestureMachine(aspect);
   machine.setIdleSpin(reduce ? 0 : IDLE_SPIN);
   const taps = new TapDetector();
@@ -101,12 +107,36 @@ const OPEN_DIAMETER = 0.5;
     frame: (p, frame) => process(p, frame),
   });
 
+  /** Whether the hands go to the dashboard (it is showing, or its tab is open) rather than to the globe. */
+  function handsToDeck(): boolean {
+    return deck.visible || panel.tab() === 'dashboard';
+  }
+
+  function applyDeckHands(h: DeckHands): void {
+    if (h.mode !== deckHandMode) {
+      deckHandMode = h.mode;
+      refresh(); // the panel says what the hands are doing, so a gesture that was not recognised can be told apart
+    }
+    if (h.open) {
+      if (state.visible) {
+        select(null);
+        machine.hide(); // one at a time
+      }
+      deck.openAt(h.open.center, h.open.size);
+      refresh();
+    }
+    if (h.center) deck.moveTo(h.center, false);
+    if (h.size !== undefined) deck.setSize(h.size, false);
+  }
+
   function tick(now: number): void {
     rig.tick(now);
+    deckRig.tick(now);
     const fr = rig.frame(now);
     state = machine.update(fr);
+    applyDeckHands(deckHands.update(deckRig.frame(now), deck.card()));
     const tap = taps.update(fr);
-    if (tap && state.visible) {
+    if (tap && state.visible && !handsToDeck()) {
       const at = lonLatAt(framePose(), aspect - tap.x, tap.y);
       const hit = at ? atlas.at(at[0], at[1]) : null;
       if (hit || selected) select(hit && hit !== selected ? hit : null);
@@ -115,8 +145,12 @@ const OPEN_DIAMETER = 0.5;
 
   function feed(hands: RawHandLike[]): void {
     const now = performance.now();
-    rig.push(now, deck.visible ? [] : hands); // while the dashboard is on, the hands do not reach the globe
+    // the hands go to one of the two only: the other is told there are none, so it cannot open, move or pick anything
+    const toDeck = handsToDeck();
+    rig.push(now, toDeck ? [] : hands);
+    deckRig.push(now, toDeck ? hands : []);
     state = machine.update(rig.frame(now));
+    applyDeckHands(deckHands.update(deckRig.frame(now), deck.card()));
     handsSeen = hands.length > 0;
     if (handsSeen) handsAt = now;
   }
@@ -175,6 +209,7 @@ const OPEN_DIAMETER = 0.5;
     if (width / height !== aspect) {
       aspect = width / height;
       rig = new HandRig(aspect, aspect);
+      deckRig = new HandRig(aspect, aspect);
       machine.setAspect(aspect);
       scene?.resize(width, height, 1);
     }
@@ -280,6 +315,8 @@ const OPEN_DIAMETER = 0.5;
       centreOn: (x, y) => deck.centreOn(x, y),
       size: (s) => deck.setSize(s),
       place: (where) => deck.setPlace(where),
+      dragBy: (dx, dy) => deck.dragBy(dx, dy),
+      resizeBy: (f) => deck.resizeBy(f),
     },
   );
 
@@ -307,7 +344,9 @@ const OPEN_DIAMETER = 0.5;
       stateName = 'busy';
       status = 'Loading the hand model…';
     } else if (deck.visible) {
-      status = 'Dashboard is on';
+      status = deckHandMode === 'move' ? 'Moving the dashboard' : deckHandMode === 'resize' ? 'Resizing the dashboard' : 'Dashboard is on';
+    } else if (deckHandMode === 'armed') {
+      status = 'Pull your hands apart to open it';
     } else if (state.visible) {
       status = 'Globe is on';
     }
@@ -345,7 +384,7 @@ const OPEN_DIAMETER = 0.5;
       const d = deck.info();
       return {
         frames, visible: state.visible, mode: state.mode, yaw: state.yaw, aiming: state.aiming, selected: selected?.name ?? null, model: model.state, delegate: model.delegate, camera: !!camera.newest(), scene: !!scene, facing: lonLatAt(p, p.cx, p.cy),
-        processMs, deck: { state: d.state, error: d.error, file: d.file, slides: d.slides.map((s) => s.name), charts: d.slides[d.index]?.charts.map((c) => c.label) ?? [], index: d.index, visible: d.visible, crop: d.crop, zoom: d.zoom, size: d.size, place: d.place, rendered: !!d.picture, card: deck.lastCard, skipped: d.skipped.map((k) => k.name) },
+        processMs, route: handsToDeck() ? 'dashboard' : 'globe', deckHands: deckHandMode, deck: { state: d.state, error: d.error, file: d.file, slides: d.slides.map((s) => s.name), charts: d.slides[d.index]?.charts.map((c) => c.label) ?? [], index: d.index, visible: d.visible, crop: d.crop, zoom: d.zoom, size: d.size, place: d.place, rendered: !!d.picture, card: deck.lastCard, skipped: d.skipped.map((k) => k.name) },
       };
     };
   }

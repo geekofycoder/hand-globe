@@ -322,18 +322,110 @@ try {
   check('dashboard: Size sets the card\'s height (half the frame here), and "Left" puts it on the right of the sent video', Math.abs(card.h - inCard.h * 0.5) < 2 && card.x > inCard.w * 0.5, `h ${Math.round(card.h)} of ${inCard.h}, x ${Math.round(card.x)}`);
   await clickIn('dashboard', 'Right');
 
-  // hands do not reach the globe while the dashboard is on
-  for (let t = 0; t <= 3.4; t += 0.066) {
-    const hands = [];
-    for (const [label, keys] of [['Left', L], ['Right', R]]) {
-      const k = at(keys, t);
-      if (k) hands.push(poseHand(k.pose, { x: M + k.x, y: k.y }, label, aspect));
+  // ---- the dashboard with the hands: open, move with two fingers, resize with both hands pinched; the globe stays out of it
+  // Scripted hands in the gestures' own units (picture heights, x mirrored as the person sees themselves).
+  const play = async (left, right, seconds) => {
+    for (let t = 0; t <= seconds; t += 0.066) {
+      const hands = [];
+      for (const [label, keys] of [['Left', left], ['Right', right]]) {
+        const k = at(keys, t);
+        if (k) hands.push(poseHand(k.pose, { x: k.x, y: k.y }, label, aspect));
+      }
+      await p.evaluate((h) => window.postMessage({ source: 'hand-globe-test', hands: h }, '*'), hands);
+      await p.waitForTimeout(55);
     }
-    await p.evaluate((h) => window.postMessage({ source: 'hand-globe-test', hands: h }, '*'), hands);
-    await p.waitForTimeout(55);
+  };
+  const mid = (c) => ({ x: c.x + c.w / 2, y: c.y + c.h / 2 });
+  let sawGlobe = false;
+  const watchGlobe = setInterval(async () => { try { if ((await debug())?.visible) sawGlobe = true; } catch {} }, 150);
+
+  await clickIn('dashboard', 'Hide dashboard');
+  await waitFor(p, () => window.__handGlobeDebug?.().deck.visible === false && window.__handGlobeDebug().deck.card === null);
+  check('dashboard hands: with the Dashboard tab open, the hands go to the dashboard, not to the globe', (await debug()).route === 'dashboard');
+  // open it with the hands to the person's left of the middle (x mirrored): it must open between them
+  const OX = M - 0.35;
+  const OL = [K(0, 'open', OX - 0.5, 0.8), K(0.4, 'open', OX - 0.5, 0.8), K(0.9, 'open', OX - 0.05, 0.5), K(1.0, 'pinch', OX - 0.05, 0.5), K(2.0, 'pinch', OX - 0.05, 0.5), K(2.9, 'pinch', OX - 0.3, 0.5)];
+  const OR = [K(0, 'open', OX + 0.5, 0.8), K(0.4, 'open', OX + 0.5, 0.8), K(0.9, 'open', OX + 0.05, 0.5), K(1.0, 'pinch', OX + 0.05, 0.5), K(2.0, 'pinch', OX + 0.05, 0.5), K(2.9, 'pinch', OX + 0.3, 0.5)];
+  await play(OL, OR, 3.4);
+  await p.waitForTimeout(700);
+  let dh = await dbg();
+  const frameH = inCard.h;
+  const wantX = (aspect - OX) * frameH; // the sent video is not mirrored
+  check('dashboard hands: pinching with both hands together and pulling apart opens the dashboard between the hands (on the other side in the sent video)', dh.visible && !!dh.card && Math.abs(mid(dh.card).x - wantX) < 40 && Math.abs(mid(dh.card).y - 0.5 * frameH) < 30, dh.card ? `middle ${Math.round(mid(dh.card).x)},${Math.round(mid(dh.card).y)}; hands' middle in the video ${Math.round(wantX)},${0.5 * frameH}` : 'not open');
+  check('dashboard hands: and its height comes from how far apart the hands are', dh.size > 0.45 && dh.size <= 0.96, dh.size.toFixed(2));
+  await shot('meet-dashboard-hands-open');
+
+  // two fingers up on the left hand: the card follows the hand
+  const before2 = mid((await dbg()).card);
+  const TX = M - 0.2;
+  // Real tracking flickers: three single readings in the middle of the move lose the two-finger pose for an instant. The card must
+  // still arrive the full distance (it holds still through a flicker and carries on from the same grab).
+  const along = (t) => ({ x: TX + 0.3 * Math.min(1, Math.max(0, (t - 0.6) / 1.0)), y: 0.55 - 0.1 * Math.min(1, Math.max(0, (t - 0.6) / 1.0)) });
+  const moveKeys = [K(0, 'two', TX, 0.55), K(0.6, 'two', TX, 0.55)];
+  for (const f of [0.92, 1.12, 1.32]) {
+    const a = along(f - 0.04), b = along(f), c = along(f + 0.06);
+    moveKeys.push(K(f - 0.04, 'two', a.x, a.y), K(f, 'open', b.x, b.y), K(f + 0.06, 'two', c.x, c.y));
   }
-  await p.waitForTimeout(400);
-  check('dashboard: while it is on, the two-hand open gesture does not open the globe over it', (await debug()).visible === false && (await dbg()).visible === true);
+  moveKeys.push(K(1.6, 'two', TX + 0.3, 0.45), K(2.2, 'two', TX + 0.3, 0.45));
+  await play(moveKeys, [], 2.4);
+  check('dashboard hands: while two fingers hold it, the panel says "Moving the dashboard"', await waitFor(p, () => (document.getElementById('hand-globe-panel')?.shadowRoot?.querySelector('.status-text')?.textContent ?? '') === 'Moving the dashboard', null, 2000), (await debug()).deckHands);
+  await play([K(0, 'open', TX + 0.3, 0.45), K(0.5, 'open', TX + 0.3, 0.45)], [], 0.6); // fingers down: let go
+  await p.waitForTimeout(500);
+  dh = await dbg();
+  const after2 = mid(dh.card);
+  check('dashboard hands: two fingers up and moving the hand moves the card as far as the hand moved, through three one-reading flickers of the pose (0.3 across is 216 px the other way in the sent video, 0.1 up is 72 px up)', Math.abs(after2.x - before2.x + 0.3 * frameH) < 10 && Math.abs(after2.y - before2.y + 0.1 * frameH) < 10, `moved ${Math.round(after2.x - before2.x)}, ${Math.round(after2.y - before2.y)}`);
+  check('dashboard hands: once moved by hand, it is no longer pinned to Left, Centre or Right', dh.place === null);
+
+  // both hands pinched and spread: bigger, in the same place
+  const size0 = dh.size;
+  const before3 = mid(dh.card);
+  const PX = M;
+  await play(
+    [K(0, 'open', PX - 0.15, 0.6), K(0.3, 'pinch', PX - 0.15, 0.6), K(0.9, 'pinch', PX - 0.15, 0.6), K(1.9, 'pinch', PX - 0.225, 0.6), K(2.4, 'pinch', PX - 0.225, 0.6)],
+    [K(0, 'open', PX + 0.15, 0.6), K(0.3, 'pinch', PX + 0.15, 0.6), K(0.9, 'pinch', PX + 0.15, 0.6), K(1.9, 'pinch', PX + 0.225, 0.6), K(2.4, 'pinch', PX + 0.225, 0.6)],
+    2.6,
+  );
+  await play([K(0, 'open', PX - 0.3, 0.8)], [K(0, 'open', PX + 0.3, 0.8)], 0.5); // let go
+  await p.waitForTimeout(600);
+  dh = await dbg();
+  const after3 = mid(dh.card);
+  check('dashboard hands: both hands pinched and spread half as far again makes it half as tall again, and it stays where it was', Math.abs(dh.size / size0 - 1.5) < 0.12 || (size0 * 1.5 > 0.96 && dh.size > 0.94), `size ${size0.toFixed(2)} -> ${dh.size.toFixed(2)}`);
+  const atEdgeX = dh.card.x <= 0.05 * frameH || dh.card.x + dh.card.w >= inCard.w - 0.05 * frameH;
+  const atEdgeY = dh.card.y <= 0.05 * frameH || dh.card.y + dh.card.h >= frameH - 0.05 * frameH;
+  check('dashboard hands: resizing does not move it, except to pull the bigger card back inside the picture', (Math.abs(after3.x - before3.x) < 12 || atEdgeX) && (Math.abs(after3.y - before3.y) < 12 || atEdgeY), `${Math.round(before3.x)},${Math.round(before3.y)} -> ${Math.round(after3.x)},${Math.round(after3.y)}, card ${Math.round(dh.card.y)}..${Math.round(dh.card.y + dh.card.h)} of ${frameH}`);
+  // the globe's own opening gesture, made while the dashboard is showing: it must not open the globe over the dashboard
+  await play(OL.map((k) => ({ ...k, x: k.x + 0.35 })), OR.map((k) => ({ ...k, x: k.x + 0.35 })), 3.4);
+  await p.waitForTimeout(600);
+  clearInterval(watchGlobe);
+  check("dashboard hands: the globe's opening gesture made while the dashboard is showing does not open the globe; through all of the above the globe never appeared", !sawGlobe && (await debug()).visible === false && (await dbg()).visible === true, `globe seen: ${sawGlobe}`);
+  await shot('meet-dashboard-hands-moved');
+
+  // the mouse: drag the card on the preview, scroll on it to resize
+  await clickIn('dashboard', 'Centre');
+  await p.evaluate(() => { const r = [...document.getElementById('hand-globe-panel').shadowRoot.querySelectorAll('#pane-dashboard input[type="range"]')][1]; r.value = '0.5'; r.dispatchEvent(new Event('input', { bubbles: true })); });
+  await p.waitForTimeout(900);
+  const pv = await p.evaluate(() => { const c = document.getElementById('hand-globe-panel').shadowRoot.querySelector('.preview'); c.scrollIntoView({ block: 'center' }); const r = c.getBoundingClientRect(); return { x: r.left, y: r.top, w: r.width, h: r.height }; });
+  const m0 = mid((await dbg()).card);
+  await p.mouse.move(pv.x + pv.w / 2, pv.y + pv.h / 2);
+  await p.mouse.down();
+  for (let i = 1; i <= 8; i++) await p.mouse.move(pv.x + pv.w / 2 + (pv.w * 0.2 * i) / 8, pv.y + pv.h / 2 + (pv.h * 0.1 * i) / 8);
+  await p.mouse.up();
+  await p.waitForTimeout(700);
+  const m1 = mid((await dbg()).card);
+  check('dashboard mouse: dragging the card on "What others see" moves it the same way in the sent video (a fifth of the width right, a tenth down)', Math.abs(m1.x - m0.x - 0.2 * inCard.w) < 25 && Math.abs(m1.y - m0.y - 0.1 * frameH) < 20, `moved ${Math.round(m1.x - m0.x)}, ${Math.round(m1.y - m0.y)} of ${Math.round(0.2 * inCard.w)}, ${Math.round(0.1 * frameH)}`);
+  const s0 = (await dbg()).size;
+  await p.mouse.move(pv.x + pv.w * 0.7, pv.y + pv.h * 0.6);
+  await p.mouse.wheel(0, 200);
+  await p.waitForTimeout(200);
+  check('dashboard mouse: scrolling down on it makes it smaller', (await dbg()).size < s0 - 0.05, `${s0.toFixed(2)} -> ${(await dbg()).size.toFixed(2)}`);
+  await clickIn('dashboard', 'Right');
+  await p.waitForTimeout(800);
+  const pinned = (await dbg()).card;
+  check('dashboard: Right pins it to that side again (the left of the sent video)', (await dbg()).place === 'right' && pinned.x < 0.06 * frameH, `x ${Math.round(pinned.x)}`);
+  await tab('Globe');
+  check('dashboard hands: on the Globe tab, with the dashboard still showing, the hands still go to the dashboard', (await debug()).route === 'dashboard');
+  await tab('Dashboard');
+  await p.evaluate(() => { const r = [...document.getElementById('hand-globe-panel').shadowRoot.querySelectorAll('#pane-dashboard input[type="range"]')][1]; r.value = '0.8'; r.dispatchEvent(new Event('input', { bubbles: true })); });
 
   // a file chosen with the file box, a wrong file, and a file dropped on the panel
   const SAMPLE = fileURLToPath(new URL('../public/sample-dashboard.xlsx', import.meta.url));

@@ -17,6 +17,9 @@ export interface DeckActions {
   centreOn(x: number, y: number): void;
   size(s: number): void;
   place(p: Place): void;
+  /** Move the card by a share of the frame's width and height (dragging it on the preview). */
+  dragBy(dx: number, dy: number): void;
+  resizeBy(factor: number): void;
 }
 
 export interface DeckSection {

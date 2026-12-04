@@ -73,12 +73,20 @@ The panel has two tabs, **Globe** and **Dashboard**. The Dashboard tab shows an 
 
 1. Drop an `.xlsx` on the panel, or press **Choose a file**, or **Try the sample** (a made-up sales dashboard, `public/sample-dashboard.xlsx`).
    Each visible sheet becomes a slide, in the order of Excel's tabs. Hidden sheets are left out, and the panel names them.
-2. Press **Show dashboard in my video**. The sheet appears on a white card beside you, with its name and number above it. Showing
-   the dashboard puts the globe away, and while the dashboard is on the hands do not open the globe.
+2. Press **Show dashboard in my video**, or open it with your hands: pinch with both hands, bring them together, then pull them
+   apart; the card opens between your hands. The sheet appears on a white card, with its name and number above it. Showing the
+   dashboard puts the globe away.
+   - **Move it:** hold up two fingers (index and middle) on one hand and move the hand; the card follows it. Lower the fingers to
+     let go.
+   - **Resize it:** pinch with both hands and spread them (bigger) or bring them together (smaller). It stays where it is.
+   - **The globe stays out of it:** while the dashboard is showing, or the Dashboard tab is open, the hands go only to the
+     dashboard, so they cannot open, move or pick on the globe.
 3. **‹ ›** (or the arrow keys, with the panel focused) change sheet.
 4. A whole sheet is small in a video, so zoom in. A button for each chart (named by the heading above it on the sheet) fills the card
    with that chart and its heading; the small picture of the sheet has a box round what is in the video, which you drag, and you scroll
-   on it to zoom; **Whole sheet** goes back. **Size** and **Left / Centre / Right** place the card (left and right as you see yourself).
+   on it to zoom; **Whole sheet** goes back. **Size** and **Left / Centre / Right** place the card (left and right as you see yourself). With the mouse, drag the card on the
+   **What others see** preview to put it anywhere, and scroll on it to resize it. Changing sheet is done in the panel; changing
+   sheet with the hands is planned for a later version.
 5. **What others see** shows your video as the call sees it, the right way round. It is shown only while something is in the video,
    and folds away.
 
@@ -229,8 +237,12 @@ names and chart names, the thumbnail, the card in the sent video (its shape, its
 logo at the right end of the title band), the default side, the preview, next and previous with wrap-round, the arrow keys, zooming to a
 chart, the zoom slider, dragging and scrolling on the thumbnail, size and place, that the hands' open gesture does not open the globe
 over it, a wrong file refused while the open slides stay, a file chosen with the file box and one dropped on the panel, the time it adds
-to a frame, and hiding it. Three of these checks were run against a deliberately broken build (the hands not kept from the globe, and
-left and right swapped) and failed as they should.
+to a frame, and hiding it. With scripted hands: the Dashboard tab takes the hands from the globe; the opening gesture opens the card
+between the hands (at the mirrored place in the sent video); two fingers move it as far as the hand moves; both hands pinched resize it
+in place; the globe's opening gesture made over the showing dashboard does not open the globe; and dragging and scrolling on the
+preview move and resize it. `scripts/check-gestures.mts` checks the same gestures offline at camera rates, including letting go when
+the two fingers come down while the hand is still moving. Checks were run against deliberately broken builds (the hands not kept from the globe, and left and right
+swapped) and failed as they should.
 
 **Not tested:** real hands in front of a real webcam (the thresholds, and the quick-pinch tap, are first guesses); a live Google Meet
 call (Meet may differ from what its landing page sends, and from the stand-in in ways that matter); that Meet's own self-view and

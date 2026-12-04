@@ -4,6 +4,8 @@
 //
 // Placement follows the globe's rule: "Left" means on your left as you see yourself in Meet's mirrored preview. The video that
 // is sent is not mirrored, so there the card sits on the other side, and its writing reads the right way for everyone else.
+// The card's middle is kept in the gestures' units (picture heights, x mirrored), so the hands can hold it where they are
+// (deck-gestures.ts). Left, Centre and Right pin it to a side until a hand or the mouse moves it.
 
 import { readWorkbook, WorkbookError } from '../sheet/read.ts';
 import { decodePictures, drawSlide, slideScale } from '../sheet/draw-sheet.ts';
@@ -33,7 +35,11 @@ export interface DeckInfo {
   crop: Rect | null;
   zoom: number;
   size: number;
-  place: Place;
+  /** The side it is pinned to, or null once a hand or the mouse has moved it. */
+  place: Place | null;
+  /** Where the card is in the video frame, in the frame's pixels, and the frame's size; null when it is not drawn. */
+  card: Rect | null;
+  frame: { w: number; h: number } | null;
   /** The current slide's picture, for the panel's thumbnail; null while it is being drawn. */
   picture: ImageBitmap | null;
   pictureScale: number;
@@ -59,7 +65,13 @@ export class Deck {
   private target: Rect = { x: 0, y: 0, w: 1, h: 1 };
   private crop: Rect = { x: 0, y: 0, w: 1, h: 1 };
   private size = 0.8;
-  private place: Place = 'right';
+  private shownSize = 0.8;
+  private place: Place | null = 'right';
+  /** The card's middle, in picture heights with x mirrored (as the person sees themselves), when it is not pinned to a side. */
+  private center: { x: number; y: number } | null = null;
+  private shownCenter: { x: number; y: number } | null = null;
+  private aspect = 16 / 9;
+  private frameSize: { w: number; h: number } | null = null;
   visible = false;
   private alpha = 0;
   private last = 0;
@@ -258,14 +270,55 @@ export class Deck {
     this.onChange();
   }
 
-  setSize(size: number): void {
+  /** `notify` false skips telling the panel (the hands do this on every frame; the panel catches up on its own timer). */
+  setSize(size: number, notify = true): void {
     this.size = Math.max(0.3, Math.min(0.96, size));
-    this.onChange();
+    if (notify) this.onChange();
+  }
+
+  resizeBy(factor: number): void {
+    this.setSize(this.size * factor);
   }
 
   setPlace(place: Place): void {
     this.place = place;
+    this.center = null;
     this.onChange();
+  }
+
+  /** Puts the card's middle here (gesture units: picture heights, x mirrored). It is no longer pinned to a side. */
+  moveTo(center: { x: number; y: number }, notify = true): void {
+    this.center = { ...center };
+    this.place = null;
+    if (notify) this.onChange();
+  }
+
+  /** Moves the card by a share of the sent frame's width and height (as dragged on the preview, which is not mirrored). */
+  dragBy(dxShare: number, dyShare: number): void {
+    const c = this.center ?? this.cardCenter(); // from where it is going, so quick drags add up rather than lag
+    this.moveTo({ x: c.x - dxShare * this.aspect, y: c.y + dyShare });
+  }
+
+  /** Opens the card with its middle here and this tall, as the hands' opening gesture does. */
+  openAt(center: { x: number; y: number }, size: number): void {
+    if (this.state !== 'ready') return;
+    this.size = Math.max(0.3, Math.min(0.96, size));
+    this.shownSize = this.size;
+    this.center = { ...center };
+    this.shownCenter = { ...center };
+    this.place = null;
+    this.show();
+  }
+
+  /** Where the card's middle is now (gesture units), pinned or not: what the hands take hold of. */
+  cardCenter(): { x: number; y: number } {
+    return this.shownCenter ?? this.center ?? { x: this.aspect / 2, y: 0.5 };
+  }
+
+  /** The card for the hand gestures. */
+  card(): { ready: boolean; visible: boolean; center: { x: number; y: number }; size: number } {
+    // where it is going, not where the easing has got to: a grab taken from the lagging place would pull it back
+    return { ready: this.state === 'ready', visible: this.visible, center: this.center ?? this.cardCenter(), size: this.size };
   }
 
   zoom(): number {
@@ -306,6 +359,8 @@ export class Deck {
       zoom: this.zoom(),
       size: this.size,
       place: this.place,
+      card: this.lastCard ? { ...this.lastCard } : null,
+      frame: this.frameSize ? { ...this.frameSize } : null,
       picture: top?.bitmap ?? null,
       pictureScale: top?.scale ?? 1,
     };
@@ -330,6 +385,7 @@ export class Deck {
     if (this.reduce) this.alpha = this.visible ? 1 : 0;
     if (this.alpha < 0.001) {
       this.lastCard = null;
+      this.shownCenter = null;
       return false;
     }
     const slide = this.slides[this.index];
@@ -345,18 +401,39 @@ export class Deck {
     };
     const crop = this.crop;
 
+    this.aspect = width / height;
+    this.frameSize = { w: width, h: height };
+    this.shownSize += (this.size - this.shownSize) * k;
     // the card's size: `size` of the frame's height, unless that makes it too wide
     const margin = Math.round(height * 0.04);
-    let H = height * this.size;
+    let H = height * this.shownSize;
     let W = H * (crop.w / crop.h);
     const maxW = width - margin * 2;
     if (W > maxW) {
       W = maxW;
       H = W / (crop.w / crop.h);
     }
-    // Left and Right are as the person sees themselves (a mirror), so in the sent video they swap
-    const x = this.place === 'centre' ? (width - W) / 2 : this.place === 'left' ? width - margin - W : margin;
-    const y = (height - H) / 2;
+    // Where its middle goes, in gesture units (x mirrored). Pinned: Left and Right are as the person sees themselves.
+    const halfW = W / 2 / height;
+    const halfH = H / 2 / height;
+    const m = margin / height;
+    let target = this.center;
+    if (this.place) {
+      const x = this.place === 'centre' ? this.aspect / 2 : this.place === 'left' ? m + halfW : this.aspect - m - halfW;
+      target = { x, y: 0.5 };
+    }
+    // kept inside the picture; a hand or a drag past the edge stops it there
+    const clampTo = (c: { x: number; y: number }): { x: number; y: number } => ({
+      x: Math.max(Math.min(m + halfW, this.aspect / 2), Math.min(Math.max(this.aspect - m - halfW, this.aspect / 2), c.x)),
+      y: Math.max(Math.min(m + halfH, 0.5), Math.min(Math.max(1 - m - halfH, 0.5), c.y)),
+    });
+    target = clampTo(target ?? { x: this.aspect - m - halfW, y: 0.5 });
+    if (this.center) this.center = target;
+    const shown = this.shownCenter ?? target;
+    this.shownCenter = clampTo({ x: shown.x + (target.x - shown.x) * k, y: shown.y + (target.y - shown.y) * k });
+    // the sent video is not mirrored: a middle at x (mirrored) is at aspect - x in it
+    const x = (this.aspect - this.shownCenter.x) * height - W / 2;
+    const y = this.shownCenter.y * height - H / 2;
     const card = { x, y, w: W, h: H };
     this.lastCard = card;
 
