@@ -53,9 +53,17 @@ const host = http.createServer((req, res) => {
 const sitePort = await listen(site);
 const hostPort = await listen(host);
 const SITE = (process.env.SITE_URL ?? `http://localhost:${sitePort}`).replace(/\/$/, '');
-const HOST = `http://localhost:${hostPort}`;
+// The page the bookmark is used on is on another SITE from the globe, as on every real page. (Two ports on "localhost" are one site, so
+// Chrome would put the frame in the same process, which behaves differently: that hid a difference in how soon the frame receives the
+// mouse after the page hands it over, until the checks were run against the published site.)
+const HOST = `http://host.test:${hostPort}`;
 
-const browser = await chromium.launch({ executablePath: CHROME, headless: true, args: ['--use-fake-device-for-media-stream', '--use-fake-ui-for-media-stream'] });
+// host.test is mapped to this machine. It is not a secure origin, and a frame is a secure context only if every page above it is, so it is allowed explicitly.
+const browser = await chromium.launch({
+  executablePath: CHROME,
+  headless: true,
+  args: ['--use-fake-device-for-media-stream', '--use-fake-ui-for-media-stream', '--host-resolver-rules=MAP host.test 127.0.0.1', `--unsafely-treat-insecure-origin-as-secure=${HOST}`],
+});
 let failed = 0;
 const check = (name, ok, detail = '') => {
   console.log(`${ok ? 'PASS' : 'FAIL'}  ${name}${detail ? '  ' + detail : ''}`);
@@ -141,7 +149,9 @@ async function screenOf(frame, lon, lat) {
 async function pickCountry(p, frame, skip) {
   const st = await frame.evaluate(() => ({ cx: +app.dataset.cx, cy: +app.dataset.cy, h: innerHeight }));
   await p.mouse.move(st.cx * st.h, st.cy * st.h);
+  await p.waitForTimeout(120); // the frame's hit-testing follows the page's switch a moment later when the frame is on another site
   await p.mouse.move(st.cx * st.h + 2, st.cy * st.h);
+  await p.waitForTimeout(120); // the frame's hit-testing follows the page's switch a moment later when the frame is on another site
   await p.waitForTimeout(150);
   for (let attempt = 0; attempt < 4; attempt++) {
     let best = null;
@@ -152,7 +162,9 @@ async function pickCountry(p, frame, skip) {
     }
     if ((await frame.evaluate(() => document.getElementById('app').dataset.country)) === best.c[3]) return best.c; // already picked: a click would put it away
     await p.mouse.move(best.at.x, best.at.y);
+    await p.waitForTimeout(120); // the frame's hit-testing follows the page's switch a moment later when the frame is on another site
     await p.mouse.move(best.at.x + 1, best.at.y);
+    await p.waitForTimeout(120); // the frame's hit-testing follows the page's switch a moment later when the frame is on another site
     await p.mouse.click(best.at.x + 1, best.at.y);
     if (await waitIn(frame, (n) => document.getElementById('app').dataset.country === n, best.c[3], 1500)) return best.c;
   }
@@ -282,7 +294,9 @@ try {
     check(`[${route}] a click on the page, away from the globe, still reaches the page`, (await p.evaluate(() => window.pageClicks)) === 1);
     const where = await frame.evaluate(() => ({ cx: +app.dataset.cx, cy: +app.dataset.cy, d: +app.dataset.diameter, h: innerHeight }));
     await p.mouse.move(where.cx * where.h, where.cy * where.h);
+    await p.waitForTimeout(120); // the frame's hit-testing follows the page's switch a moment later when the frame is on another site
     await p.mouse.move(where.cx * where.h + 2, where.cy * where.h);
+    await p.waitForTimeout(120); // the frame's hit-testing follows the page's switch a moment later when the frame is on another site
     await p.mouse.click(where.cx * where.h, where.cy * where.h);
     check(`[${route}] a click on the globe does not reach the page: the globe takes it`, (await p.evaluate(() => window.pageClicks)) === 1);
     await p.mouse.move(60, 600);
@@ -335,7 +349,9 @@ try {
 
     check('mouse: nothing is shown until Open globe is pressed', await globeIs(frame, ['hidden']));
     await p.mouse.move(640, 360);
+    await p.waitForTimeout(120); // the frame's hit-testing follows the page's switch a moment later when the frame is on another site
     await p.mouse.move(642, 360);
+    await p.waitForTimeout(120); // the frame's hit-testing follows the page's switch a moment later when the frame is on another site
     check('mouse: with no globe, the mouse over the middle of the page belongs to the page', (await hold()) === 'none');
     await p.click('text=Open globe');
     check('mouse: Open globe opens it, and the button then says Hide globe', (await globeIs(frame, ['idle'])) && (await buttonSays('Hide globe')));
@@ -346,7 +362,9 @@ try {
     const X = a.cx * a.h;
     const Y = a.cy * a.h;
     await p.mouse.move(X, Y);
+    await p.waitForTimeout(120); // the frame's hit-testing follows the page's switch a moment later when the frame is on another site
     await p.mouse.move(X + 1, Y);
+    await p.waitForTimeout(120); // the frame's hit-testing follows the page's switch a moment later when the frame is on another site
     check('mouse: over the globe, the frame takes the mouse', (await hold()) === 'auto');
     await p.mouse.move(8, 300);
     await p.waitForTimeout(200);
@@ -354,7 +372,9 @@ try {
 
     // Drag to the right: the surface follows the pointer, one radian for each radius of travel, and nothing is picked.
     await p.mouse.move(X, Y);
+    await p.waitForTimeout(120); // the frame's hit-testing follows the page's switch a moment later when the frame is on another site
     await p.mouse.move(X + 1, Y);
+    await p.waitForTimeout(120); // the frame's hit-testing follows the page's switch a moment later when the frame is on another site
     a = await st();
     await p.mouse.down();
     for (let i = 1; i <= 10; i++) await p.mouse.move(X + 1 + i * 12, Y);
@@ -373,6 +393,7 @@ try {
 
     // A fast drag let go of while still moving carries on, and slows.
     await p.mouse.move(X - 60, Y);
+    await p.waitForTimeout(120); // the frame's hit-testing follows the page's switch a moment later when the frame is on another site
     await p.mouse.down();
     for (let i = 1; i <= 6; i++) await p.mouse.move(X - 60 + i * 25, Y);
     await p.mouse.up();
@@ -389,6 +410,7 @@ try {
     // Scroll to resize, and only over the globe.
     a = await st();
     await p.mouse.move(X, Y);
+    await p.waitForTimeout(120); // the frame's hit-testing follows the page's switch a moment later when the frame is on another site
     await p.mouse.wheel(0, -300);
     await p.waitForTimeout(150);
     b = await st();
@@ -407,7 +429,9 @@ try {
     a = await st();
     const A = { x: a.cx * a.h, y: a.cy * a.h };
     await p.mouse.move(A.x, A.y);
+    await p.waitForTimeout(120); // the frame's hit-testing follows the page's switch a moment later when the frame is on another site
     await p.mouse.move(A.x + 1, A.y);
+    await p.waitForTimeout(120); // the frame's hit-testing follows the page's switch a moment later when the frame is on another site
     await p.keyboard.down('Shift');
     await p.mouse.down();
     a = await st();
@@ -440,7 +464,9 @@ try {
     check('mouse: the country is picked out on the globe, and the rest dimmed', ink > 20000, `${ink} marked pixels`);
     await shot(p, 'mouse-selected');
     await p.mouse.move(b.cx * b.h, b.cy * b.h);
+    await p.waitForTimeout(120); // the frame's hit-testing follows the page's switch a moment later when the frame is on another site
     await p.mouse.move(b.cx * b.h + 1, b.cy * b.h);
+    await p.waitForTimeout(120); // the frame's hit-testing follows the page's switch a moment later when the frame is on another site
     await p.waitForTimeout(150);
     check('mouse: with the pointer over it, the country is the one named as hovered', (await st()).hover === want.title);
 
@@ -452,7 +478,9 @@ try {
       if (at.depth > 0.7) sea = at;
     }
     await p.mouse.move(sea.x, sea.y);
+    await p.waitForTimeout(120); // the frame's hit-testing follows the page's switch a moment later when the frame is on another site
     await p.mouse.move(sea.x + 1, sea.y);
+    await p.waitForTimeout(120); // the frame's hit-testing follows the page's switch a moment later when the frame is on another site
     await p.mouse.click(sea.x + 1, sea.y);
     check('mouse: clicking the sea puts the card away', await waitIn(frame, () => document.getElementById('app').dataset.country === '' && document.querySelector('.gl-fact').hidden));
     const again = await pickCountry(p, frame);
@@ -511,7 +539,9 @@ try {
     check('camera view: the globe is drawn over it', (await globePixels(frame)) > 5000);
     await p.evaluate(() => { window.pageClicks = 0; document.addEventListener('click', () => window.pageClicks++); });
     await p.mouse.move(100, 120);
+    await p.waitForTimeout(120); // the frame's hit-testing follows the page's switch a moment later when the frame is on another site
     await p.mouse.move(103, 120);
+    await p.waitForTimeout(120); // the frame's hit-testing follows the page's switch a moment later when the frame is on another site
     await p.mouse.click(103, 120);
     check('camera view: the whole window belongs to it, so a click does not reach the page below', (await p.evaluate(() => window.pageClicks)) === 0);
     check('camera view: and the button now says Hide camera', await p.waitForFunction(() => [...document.querySelectorAll('button')].some((b) => b.textContent === 'Hide camera'), null, { timeout: 5000 }).then(() => true, () => false));
@@ -532,7 +562,9 @@ try {
     const camAspect = await cameraAspectOf(frame);
     const st = await frame.evaluate(() => ({ cx: +app.dataset.cx, cy: +app.dataset.cy, h: innerHeight, w: innerWidth }));
     await p.mouse.move(st.cx * st.h, st.cy * st.h); // rests on the globe, which holds its slow turn still
+    await p.waitForTimeout(120); // the frame's hit-testing follows the page's switch a moment later when the frame is on another site
     await p.mouse.move(st.cx * st.h + 2, st.cy * st.h);
+    await p.waitForTimeout(120); // the frame's hit-testing follows the page's switch a moment later when the frame is on another site
     await p.waitForTimeout(150);
     let best = null;
     for (const c of CANDIDATES) {
@@ -549,12 +581,29 @@ try {
     await ctx.close();
   }
 
+  // ---- a button pressed before the globe's page has loaded is not lost (the published site is slower than a local one, which is how this was found)
+  {
+    const { ctx, p } = await open(`${HOST}/plain`);
+    await ctx.route('**/assets/app-*.js', async (route) => {
+      await new Promise((resolve) => setTimeout(resolve, 2500)); // the globe's code arrives late
+      await route.continue();
+    });
+    await p.evaluate(testCode);
+    await p.waitForSelector('#hand-globe-frame');
+    await p.click('text=Open globe'); // at once: the frame cannot hear it yet
+    const frame = await frameOf(p);
+    check('early press: Open globe pressed before the globe page has loaded opens the globe once it has', await globeIs(frame, ['idle']));
+    check('early press: and the button then says Hide globe', await p.waitForFunction(() => [...document.querySelectorAll('button')].some((b) => b.textContent === 'Hide globe'), null, { timeout: 10000 }).then(() => true, () => false));
+    await ctx.close();
+  }
+
   // ---- "reduce motion": the slow turn stops, and the card fades in place
   {
     const { ctx, p } = await open(`${HOST}/plain`, { reducedMotion: 'reduce' });
     await p.evaluate(testCode);
     await p.waitForSelector('#hand-globe-frame');
     const frame = await frameOf(p);
+    await waitIn(frame, () => document.getElementById('app')?.dataset.source === 'camera');
     await p.click('text=Open globe');
     await waitIn(frame, () => +document.getElementById('app').dataset.renders > 3);
     const y1 = await frame.evaluate(() => +document.getElementById('app').dataset.yaw);

@@ -33,6 +33,7 @@ check('it sits above the page', code.includes('z-index:2147483647'));
 check('it adds a How to use button that asks the frame to show its instructions, and a Close button', code.includes("btn('How to use',function(){post('help')})") && code.includes("btn('Close globe',close)") && !code.includes('demo'));
 check('it closes with Escape, and by clicking the bookmark again', code.includes("e.key==='Escape'") && code.includes('old.__close'));
 check('it says so when a site forbids frames', code.includes('securitypolicyviolation') && code.includes('does not allow embedded pages'));
+check('a button pressed before the frame has loaded is kept, and sent when the frame says it is ready', code.includes('q.push(c)') && code.includes('while(q.length)post(q.shift())') && code.indexOf('var ready=0,q=[]') < code.indexOf('function post'));
 check('it hands the mouse to the frame only over the globe: it listens for the mouse, is told where the globe is, and is told when the mouse leaves', code.includes("'pointermove'") && code.includes("d.type==='zone'") && code.includes("d.type==='release'") && code.includes("pointerEvents='auto'") && code.includes("pointer-events:none"));
 check('it only believes messages from its own frame and its own address', code.includes('e.source!==f.contentWindow') && code.includes('e.origin!==O'));
 check('Escape goes to the frame first, so a country is put away before the globe is closed', code.includes("post('escape')"));
