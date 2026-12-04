@@ -36,6 +36,26 @@ function el<K extends keyof HTMLElementTagNameMap>(tag: K, className?: string, t
   return node;
 }
 
+const POSITION_KEY = 'hand-globe:panel-position';
+const OPEN_KEY = 'hand-globe:panel-open';
+
+function read<T>(key: string, fallback: T): T {
+  try {
+    const raw = localStorage.getItem(key);
+    return raw === null ? fallback : (JSON.parse(raw) as T);
+  } catch {
+    return fallback;
+  }
+}
+
+function write(key: string, value: unknown): void {
+  try {
+    localStorage.setItem(key, JSON.stringify(value));
+  } catch {
+    // storage blocked: the setting lasts until the page reloads
+  }
+}
+
 export function createPanel(actions: PanelActions, titles: string[]): Panel {
   const host = el('div');
   host.id = 'hand-globe-panel';
@@ -46,6 +66,7 @@ export function createPanel(actions: PanelActions, titles: string[]): Panel {
   const head = el('button', 'head');
   head.type = 'button';
   head.setAttribute('aria-expanded', 'true');
+  head.title = 'Drag to move. Click to show or hide. Arrow keys move it too.';
   head.append(el('span', 'dot'), el('span', 'title', 'Hand globe'), statusText);
 
   const hint = el('p', 'hint');
@@ -121,8 +142,79 @@ export function createPanel(actions: PanelActions, titles: string[]): Panel {
   const setOpen = (open: boolean): void => {
     card.classList.toggle('closed', !open);
     head.setAttribute('aria-expanded', String(open));
+    write(OPEN_KEY, open);
+    keepInView();
   };
-  head.addEventListener('click', () => setOpen(card.classList.contains('closed')));
+
+  // ---- moving the panel: drag the title bar (or use the arrow keys on it). The spot is remembered, as in Gesture Reactions for Meet.
+  const MARGIN = 8;
+  function place(x: number, y: number, save = false): void {
+    const maxX = Math.max(MARGIN, window.innerWidth - card.offsetWidth - MARGIN);
+    const maxY = Math.max(MARGIN, window.innerHeight - card.offsetHeight - MARGIN);
+    const left = Math.round(Math.min(Math.max(x, MARGIN), maxX));
+    const top = Math.round(Math.min(Math.max(y, MARGIN), maxY));
+    card.style.left = `${left}px`;
+    card.style.top = `${top}px`;
+    if (save) write(POSITION_KEY, { x: left, y: top });
+  }
+  function keepInView(): void {
+    place(card.offsetLeft, card.offsetTop);
+  }
+
+  let drag: { id: number; dx: number; dy: number; x0: number; y0: number } | null = null;
+  let dragged = false; // a press that moved the panel is not also a click
+  head.addEventListener('pointerdown', (e) => {
+    if (e.button !== 0) return;
+    drag = { id: e.pointerId, dx: e.clientX - card.offsetLeft, dy: e.clientY - card.offsetTop, x0: e.clientX, y0: e.clientY };
+    dragged = false;
+    // Take hold of the pointer at once, not after the first few pixels: a quick flick of the mouse can jump further in one step than
+    // the title bar is tall, and would leave it before the panel had hold of the pointer.
+    try {
+      head.setPointerCapture(e.pointerId);
+    } catch {
+      // the pointer is already gone
+    }
+  });
+  head.addEventListener('pointermove', (e) => {
+    if (!drag || e.pointerId !== drag.id) return;
+    if (!dragged) {
+      if (Math.hypot(e.clientX - drag.x0, e.clientY - drag.y0) < 4) return; // still a click
+      dragged = true;
+      card.classList.add('dragging');
+    }
+    place(e.clientX - drag.dx, e.clientY - drag.dy);
+  });
+  const endDrag = (e: PointerEvent): void => {
+    if (!drag || e.pointerId !== drag.id) return;
+    drag = null;
+    card.classList.remove('dragging');
+    if (dragged) place(card.offsetLeft, card.offsetTop, true);
+  };
+  head.addEventListener('pointerup', endDrag);
+  head.addEventListener('pointercancel', endDrag);
+  head.addEventListener('click', (e) => {
+    if (dragged) {
+      dragged = false;
+      e.preventDefault();
+      return;
+    }
+    setOpen(card.classList.contains('closed'));
+  });
+  head.addEventListener('keydown', (e) => {
+    const step = e.shiftKey ? 60 : 16;
+    const move = ({ ArrowLeft: [-step, 0], ArrowRight: [step, 0], ArrowUp: [0, -step], ArrowDown: [0, step] } as Record<string, [number, number]>)[e.key];
+    if (!move) return;
+    e.preventDefault();
+    e.stopPropagation(); // arrow keys pressed here are not Meet's shortcuts
+    place(card.offsetLeft + move[0], card.offsetTop + move[1], true);
+  });
+  window.addEventListener('resize', keepInView);
+  // The panel grows when a country's facts appear; pull it back into view if that pushes it off the window.
+  new ResizeObserver(() => keepInView()).observe(card);
+
+  setOpen(read(OPEN_KEY, true));
+  const saved = read<{ x: number; y: number } | null>(POSITION_KEY, null);
+  if (saved && Number.isFinite(saved.x) && Number.isFinite(saved.y)) place(saved.x, saved.y);
 
   let shownFact: FactCard | null = null;
   return {
@@ -161,9 +253,12 @@ const CSS = `
     box-shadow: 0 8px 28px rgba(0,0,0,.45), 0 1px 3px rgba(0,0,0,.4); font: 13px/1.45 "Google Sans", Roboto, system-ui, sans-serif; text-align: left; }
   .panel.closed .body { display: none; }
   button { font: inherit; color: inherit; }
-  .head { all: unset; box-sizing: border-box; display: flex; align-items: center; gap: 8px; width: 100%; padding: 10px 12px; cursor: pointer; border-radius: 12px; }
+  .head { all: unset; box-sizing: border-box; display: flex; align-items: center; gap: 8px; width: 100%; padding: 10px 12px; cursor: grab; touch-action: none; user-select: none; border-radius: 12px; }
+  .panel.dragging { box-shadow: 0 16px 40px rgba(0,0,0,.55), 0 2px 6px rgba(0,0,0,.4); }
+  .panel.dragging .head { cursor: grabbing; }
   .head:hover { background: var(--surface-2); }
-  .head:focus-visible, .main:focus-visible, .small:focus-visible, input:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  .head:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+  .main:focus-visible, .small:focus-visible, input:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
   .dot { flex: none; width: 8px; height: 8px; border-radius: 50%; background: #8d889c; }
   .panel[data-state="live"] .dot { background: var(--ok); }
   .panel[data-state="busy"] .dot, .panel[data-state="warn"] .dot { background: var(--warn); }

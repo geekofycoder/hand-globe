@@ -95,6 +95,41 @@ try {
   await p.evaluate(code);
   check('meet: clicking the bookmark again does not add a second panel', (await p.locator('#hand-globe-panel').count()) === 1);
 
+  // ---- moving the panel, as in Gesture Reactions for Meet: drag the title bar, click it to fold the panel, arrow keys nudge it
+  const box = () => p.evaluate(() => { const c = document.getElementById('hand-globe-panel').shadowRoot.querySelector('.panel'); const r = c.getBoundingClientRect(); return { x: r.left, y: r.top, w: r.width, h: r.height, closed: c.classList.contains('closed') }; });
+  const headAt = () => p.evaluate(() => { const r = document.getElementById('hand-globe-panel').shadowRoot.querySelector('.head').getBoundingClientRect(); return { x: r.left + 40, y: r.top + r.height / 2 }; });
+  const dragBy = async (dx, dy) => {
+    const h = await headAt();
+    await p.mouse.move(h.x, h.y);
+    await p.mouse.down();
+    for (let i = 1; i <= 8; i++) await p.mouse.move(h.x + (dx * i) / 8, h.y + (dy * i) / 8);
+    await p.mouse.up();
+    await p.waitForTimeout(100);
+  };
+  const first = await box();
+  await dragBy(300, 200);
+  const dragged = await box();
+  check('panel: dragging the title bar moves the panel by the distance dragged, and does not fold it', Math.abs(dragged.x - first.x - 300) <= 1 && Math.abs(dragged.y - first.y - 200) <= 1 && !dragged.closed, `from ${Math.round(first.x)},${Math.round(first.y)} to ${Math.round(dragged.x)},${Math.round(dragged.y)}`);
+  check('panel: and the spot is remembered', (await p.evaluate(() => localStorage.getItem('hand-globe:panel-position'))) === JSON.stringify({ x: Math.round(dragged.x), y: Math.round(dragged.y) }));
+  const hd = await headAt();
+  await p.mouse.click(hd.x, hd.y);
+  check('panel: a click on the title bar (no drag) folds the panel up, and another opens it', (await box()).closed === true && (await (async () => { const h2 = await headAt(); await p.mouse.click(h2.x, h2.y); return (await box()).closed === false; })()));
+  await dragBy(3000, 3000);
+  const far = await box();
+  check('panel: dragged far past the edge, it stays inside the window', far.x + far.w <= 1000 - 8 + 1 && far.y + far.h <= 760 - 8 + 1 && far.x >= 7 && far.y >= 7, `at ${Math.round(far.x)},${Math.round(far.y)}, ${Math.round(far.w)}x${Math.round(far.h)}`);
+  await p.evaluate(() => document.getElementById('hand-globe-panel').shadowRoot.querySelector('.head').focus());
+  const k0 = await box();
+  await p.keyboard.press('ArrowLeft');
+  await p.keyboard.press('ArrowLeft');
+  await p.keyboard.press('Shift+ArrowUp');
+  const k1 = await box();
+  check('panel: with the title bar focused, the arrow keys move it by 16 pixels (60 with Shift)', Math.abs(k1.x - (k0.x - 32)) <= 1 && Math.abs(k1.y - (k0.y - 60)) <= 1, `${Math.round(k1.x - k0.x)}, ${Math.round(k1.y - k0.y)}`);
+  await dragBy(-3000, -3000);
+  const topLeft = await box();
+  check('panel: and it can be put back at the top left', topLeft.x <= 9 && topLeft.y <= 9);
+  await dragBy(220, 120); // somewhere recognisable, which the reload at the end looks for
+  const placed = await box();
+
   // ---- the camera
   const trackClass = await p.evaluate(() => window.cam());
   check('meet: the camera Meet gets is a stand-in track, which the page cannot tell from a camera by what it does', trackClass === 'MediaStreamTrackGenerator');
@@ -182,6 +217,11 @@ try {
   // ---- the camera is let go of when Meet stops it, so the light goes off
   await p.evaluate(() => window.camOff());
   check('meet: when Meet stops the camera, the real camera is let go of, and the panel says it is waiting again', await waitFor(p, () => window.__handGlobeDebug?.().camera === false) && (await waitFor(p, () => (document.getElementById('hand-globe-panel')?.shadowRoot?.querySelector('.panel')?.textContent ?? '').includes('Waiting for your camera'))));
+
+  // ---- the panel comes back where it was put
+  await p.goto(MEET);
+  await p.evaluate(code);
+  check('panel: after a reload, the bookmark brings the panel back where it was left', await waitFor(p, () => !!document.getElementById('hand-globe-panel')) && Math.abs((await box()).x - placed.x) <= 1 && Math.abs((await box()).y - placed.y) <= 1, `${Math.round((await box()).x)},${Math.round((await box()).y)} against ${Math.round(placed.x)},${Math.round(placed.y)}`);
 
   check('meet: no security-policy or Trusted Types complaints, and no errors, from start to finish', problems.length === 0, problems.slice(0, 4).join(' | '));
 } finally {

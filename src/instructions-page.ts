@@ -72,7 +72,7 @@ export function renderInstructions(root: HTMLElement): void {
         <h2>In Google Meet</h2>
         <p>On meet.google.com the bookmark does something different: it puts the globe into your own camera video, so everyone in the call sees it, not only you.</p>
         <ol>
-          <li>Join your call and click the bookmark. A small panel appears at the top left of Meet.</li>
+          <li>Join your call and click the bookmark. A small panel appears at the top left of Meet. Drag its title bar to put it wherever suits (the arrow keys move it too), and click the title bar to fold it up. It remembers where you left it.</li>
           <li>Turn your camera off and on once with Meet's camera button. The bookmark can only see a camera that Meet starts after the bookmark ran, and the panel reminds you until it can see one.</li>
           <li>Press Show globe in my video, or open it with your hands as above. Type a country in the panel, or pick one with a quick pinch, and a card about it is drawn into your video beside the globe.</li>
         </ol>

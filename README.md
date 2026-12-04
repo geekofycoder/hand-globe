@@ -57,7 +57,9 @@ up. While it is on, the whole window belongs to the globe, so the page underneat
 On `meet.google.com` the same bookmark does something else: it puts the globe into **your own camera video**, so everyone in the
 call sees it. This is the technique of the sibling project `meet_gesture_reactions`, which does it for emoji.
 
-1. Join the call and click the bookmark. A panel appears at the top left of Meet.
+1. Join the call and click the bookmark. A panel appears at the top left of Meet. Drag its title bar to move it anywhere, as in
+   Gesture Reactions for Meet (arrow keys on the title bar move it too, and a click folds it up); it stays inside the window and
+   remembers where you left it.
 2. Turn your camera off and on once with Meet's camera button. The bookmark can only see a camera that Meet starts after the
    bookmark ran.
 3. Press **Show globe in my video**, or open it with your hands. Type a country in the panel, or pick one with a tap, and a card
@@ -180,7 +182,8 @@ from `https://meet.google.com/` on 3 December 2026. It checks that the script lo
 track, MediaPipe loads and starts (on the GPU) on the page's own thread, the video is untouched while the globe is closed, the globe is
 in the sent video when it is open, left in the panel is right in the video, a country typed in the panel is faced, outlined and has its
 card drawn into the video, scripted hands open it, the camera is let go of when Meet stops it, and nothing is refused by the security
-policies.
+policies. It also checks the panel: a drag moves it by the distance dragged (even a fast flick, which once lost the grab), a click folds
+it, it stays inside the window, the arrow keys move it, and after a reload it is where it was left.
 
 **Not tested:** real hands in front of a real webcam (the thresholds, and the quick-pinch tap, are first guesses); a live Google Meet
 call (Meet may differ from what its landing page sends, and from the stand-in in ways that matter); that Meet's own self-view and
