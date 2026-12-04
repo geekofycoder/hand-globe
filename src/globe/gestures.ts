@@ -7,9 +7,12 @@
 //   both hands pinched          -> move and resize it (also "catches" it if it is spinning)
 //   one hand pinched, the other showing two fingers -> spin; a sideways swipe of the two fingers sets speed and direction
 //   let go                      -> it coasts to a stop
+// The mouse (and the page's buttons) act through the methods below the constructor: show, hide, turn, fling, resizeBy, moveBy,
+// moveTo and faceTo. They change the same state the hands do, so there is one globe and one truth about where it is.
 
 import type { Vec2 } from '../common/geometry.ts';
 import { clamp, dist } from '../common/geometry.ts';
+import { facing } from './view.ts';
 
 /**
  * Every threshold in one place. These are first guesses, informed by a description of another project's behaviour, and
@@ -53,6 +56,10 @@ export const TUNING = {
   coastFriction: 0.18,
   /** The palm length assumed until a hand has been seen. */
   palmDefault: 0.13,
+  /** Turning to face a country: how quickly it settles, as a time constant in seconds. */
+  aimTau: 0.16,
+  /** The most the globe can be tipped, in radians, so the poles never pass the middle. */
+  tiltLimit: 1.3,
 };
 
 /** One hand, as the gestures need it. Positions are in picture heights, with x mirrored like a mirror. */
@@ -97,6 +104,10 @@ export interface GlobeState {
   /** Turned this far about its axis, and tipped this far toward the viewer (always the same), in radians. */
   yaw: number;
   tilt: number;
+  /** Turning to face a country on its own. */
+  aiming: boolean;
+  /** Anything that is drawn changed since the last update, so a globe that is still need not be drawn again. */
+  changed: boolean;
   /** What happened on this update, for logging and tests. */
   events: string[];
 }
@@ -113,6 +124,14 @@ export class GestureMachine {
   private omega = 0;
   private spinTarget = 0;
   private yaw = 0;
+  private tilt = TILT_DEFAULT;
+  /** A slow turn while the globe is open and nothing is touching it, in radians per second. Zero leaves it still. */
+  private idleSpin = 0;
+  /** Holds the slow turn, for instance while a country is picked out. */
+  private paused = false;
+  /** Where it is turning to face. */
+  private aim: { yaw: number; tilt: number } | null = null;
+  private shown = '';
   private lastT: number | null = null;
   private armLost = 0;
   private lastPalm = TUNING.palmDefault;
@@ -145,14 +164,93 @@ export class GestureMachine {
     this.omega = 0;
     this.spinTarget = 0;
     this.yaw = 0;
+    this.tilt = TILT_DEFAULT;
+    this.aim = null;
     this.lastT = null;
     this.armLost = 0;
+    this.resetHands();
+  }
+
+  /** The hands have changed (the camera restarted): forget what was being read from them, and leave the globe as it is. */
+  resetHands(): void {
     this.twoFor = { a: 0, b: 0 };
     this.twoGap = { a: 0, b: 0 };
     this.swipeSign = 0;
     this.swipePeak = 0;
     this.swipeFastAt = -Infinity;
     this.lockSpeed = 0;
+  }
+
+  // ---------------------------------------------------------------- the mouse and the page's buttons
+
+  /** Opens the globe where it is, or where it is told, with the hands still free to take hold of it. */
+  show(center?: Vec2, diameter?: number): void {
+    this.visible = true;
+    this.mode = 'idle';
+    this.armLost = 0;
+    if (center) this.center = { x: center.x, y: center.y };
+    if (diameter !== undefined) this.diameter = clamp(diameter, TUNING.diameterMin, TUNING.diameterMax);
+  }
+
+  hide(): void {
+    this.visible = false;
+    this.mode = 'idle';
+    this.omega = 0;
+    this.spinTarget = 0;
+    this.aim = null;
+  }
+
+  /** Turns it by hand, as with a drag: no coasting, and any turn toward a country stops. */
+  turn(dYaw: number, dTilt: number): void {
+    this.aim = null;
+    this.yaw += dYaw;
+    this.tilt = clamp(this.tilt + dTilt, -TUNING.tiltLimit, TUNING.tiltLimit);
+    this.omega = 0;
+    this.spinTarget = 0;
+  }
+
+  /** Lets go of a drag with this spin, in radians per second, and it coasts to a stop. */
+  fling(omega: number): void {
+    this.aim = null;
+    this.omega = clamp(omega, -TUNING.spinMax, TUNING.spinMax);
+    this.spinTarget = 0;
+    if (this.visible) this.mode = 'coast';
+  }
+
+  resizeBy(factor: number): void {
+    this.resizeTo(this.diameter * factor);
+  }
+
+  resizeTo(diameter: number): void {
+    this.diameter = clamp(diameter, TUNING.diameterMin, TUNING.diameterMax);
+  }
+
+  moveBy(dx: number, dy: number): void {
+    this.moveTo(this.center.x + dx, this.center.y + dy);
+  }
+
+  /** Keeps the middle of the globe inside the picture. */
+  moveTo(x: number, y: number): void {
+    this.center = { x: clamp(x, 0, this.aspect), y: clamp(y, 0, 1) };
+  }
+
+  /** Turns it, smoothly, until this place is in the middle of the face of the globe. */
+  faceTo(lon: number, lat: number): void {
+    const f = facing(lon, lat);
+    const wrapped = ((((f.yaw - this.yaw + Math.PI) % (2 * Math.PI)) + 2 * Math.PI) % (2 * Math.PI)) - Math.PI; // the short way round
+    this.aim = { yaw: this.yaw + wrapped, tilt: clamp(f.tilt, -TUNING.tiltLimit, TUNING.tiltLimit) };
+    this.omega = 0;
+    this.spinTarget = 0;
+  }
+
+  /** A slow turn while it is open and untouched (radians per second; 0 for none). */
+  setIdleSpin(omega: number): void {
+    this.idleSpin = omega;
+  }
+
+  /** Holds that slow turn still, for instance while a country is picked out. */
+  setPaused(paused: boolean): void {
+    this.paused = paused;
   }
 
   private poseOk(side: 'a' | 'b'): boolean {
@@ -279,8 +377,29 @@ export class GestureMachine {
         w = Math.abs(w) < 0.02 ? 0 : sign(w) * slower;
         this.omega = w;
       }
-      this.yaw += this.omega * dt;
+      if (this.mode === 'move' || this.mode === 'spin') this.aim = null;
+      let w = this.omega;
+      if (this.aim) {
+        const k = 1 - Math.exp(-dt / TUNING.aimTau);
+        this.yaw += (this.aim.yaw - this.yaw) * k;
+        this.tilt += (this.aim.tilt - this.tilt) * k;
+        this.omega = 0;
+        this.spinTarget = 0;
+        w = 0;
+        if (Math.abs(this.aim.yaw - this.yaw) < 0.002 && Math.abs(this.aim.tilt - this.tilt) < 0.002) {
+          this.yaw = this.aim.yaw;
+          this.tilt = this.aim.tilt;
+          this.aim = null;
+        }
+      } else if (!this.paused && this.idleSpin !== 0 && (this.mode === 'idle' || this.mode === 'coast') && Math.abs(this.omega) < 0.05) {
+        w += this.idleSpin;
+      }
+      this.yaw += w * dt;
     }
+
+    const signature = [this.visible, this.center.x, this.center.y, this.diameter, this.yaw, this.tilt].map((v) => (typeof v === 'number' ? v.toFixed(5) : v)).join('|');
+    const changed = signature !== this.shown;
+    this.shown = signature;
 
     return {
       mode: this.mode,
@@ -289,7 +408,9 @@ export class GestureMachine {
       diameter: this.diameter,
       spin: this.omega,
       yaw: this.yaw,
-      tilt: TILT_DEFAULT,
+      tilt: this.tilt,
+      aiming: this.aim !== null,
+      changed,
       events,
     };
   }

@@ -14,7 +14,7 @@ export interface Ctx {
 }
 
 export function prepare(canvas: HTMLCanvasElement): Ctx | null {
-  const dpr = window.devicePixelRatio || 1;
+  const dpr = Math.min(2, window.devicePixelRatio || 1);
   const w = canvas.clientWidth;
   const h = canvas.clientHeight;
   if (!w || !h) return null;

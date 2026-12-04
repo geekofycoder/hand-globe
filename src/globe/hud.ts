@@ -14,12 +14,14 @@ export interface HudView {
 /**
  * What is drawn over the globe: the outlines of the hands, a ring where each pinch is, and a line between the two
  * pinches while the gesture is armed. It sits above the globe, so the globe never hides the hands. Every line has a dark
- * edge under it, so it reads on a white page as well as a dark one.
+ * edge under it, so it reads on a white page as well as a dark one. `under` draws first, beneath all of that.
  */
-export function drawHud(canvas: HTMLCanvasElement, v: HudView): void {
+export function drawHud(canvas: HTMLCanvasElement, v: HudView, under?: (ctx: CanvasRenderingContext2D, k: number) => void): void {
   const c = prepare(canvas);
   if (!c) return;
   const { ctx, k } = c;
+  // Whatever goes under the hands (the picked country) is drawn first.
+  under?.(ctx, k);
   ctx.lineCap = 'round';
   for (const side of ['L', 'R'] as const) {
     const hand = v.hands[side];

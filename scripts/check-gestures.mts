@@ -310,6 +310,186 @@ for (const [name, pose] of [['an open flat hand', 'open'], ['a fist', 'fist']] a
   check('catch: and goes back to moving it, without it ever closing', s.mode === 'move' && frames.filter((f) => f.t > 1.9).every((f) => f.state.visible));
 }
 
+// ---- the mouse and the page's buttons ----------------------------------------------------------------------------
+// They act on the same globe as the hands do, through methods on the gesture machine.
+{
+  const { facing } = await import(src + 'globe/view.ts');
+  const NONE = { tracked: false, held: false, pinched: false, two: false, pos: { x: 0, y: 0 }, vx: 0, palm: 0 };
+  const run1 = (m: InstanceType<typeof GestureMachine>, from: number, seconds: number, every = 1 / 60) => {
+    let s = m.update({ t: from, a: NONE, b: NONE });
+    for (let t = every; t <= seconds + 1e-9; t += every) s = m.update({ t: from + t * 1000, a: NONE, b: NONE });
+    return s;
+  };
+  const fresh = () => {
+    const m = new GestureMachine(ASPECT);
+    m.update({ t: 0, a: NONE, b: NONE });
+    return m;
+  };
+
+  {
+    const m = fresh();
+    check('mouse: nothing is shown until it is asked for', !run1(m, 0, 0.2).visible);
+    m.show();
+    const s = run1(m, 300, 0.1);
+    check('mouse: show() opens it in the middle, at its size, and leaves the hands free to take it', s.visible && Math.abs(s.center.x - MID) < 1e-9 && s.center.y === 0.5 && s.mode === 'idle');
+    m.hide();
+    check('mouse: hide() puts it away again', !run1(m, 600, 0.1).visible);
+  }
+  {
+    const m = fresh();
+    m.show();
+    m.turn(0.5, 0.2);
+    const s = run1(m, 0, 0.05);
+    check('mouse: turn() moves the yaw and the tilt by what it is given, and stops any spin', Math.abs(s.yaw - 0.5) < 1e-9 && Math.abs(s.tilt - (0.4 + 0.2)) < 1e-9 && s.spin === 0);
+    m.turn(0, 5);
+    check('mouse: the tilt never goes past 1.3 rad, so a pole never reaches the middle', run1(m, 100, 0.05).tilt === 1.3);
+    m.turn(0, -9);
+    check('mouse: nor the other way', run1(m, 200, 0.05).tilt === -1.3);
+  }
+  {
+    const m = fresh();
+    m.show();
+    m.fling(2);
+    const s0 = run1(m, 0, 0.1);
+    const s6 = run1(m, 100, 8);
+    check('mouse: fling() sets it coasting, and it slows to a stop on its own', s0.mode === 'coast' && s0.spin > 1.5 && Math.abs(s6.spin) < 0.05 && s6.yaw > 1, `${s0.spin.toFixed(2)} -> ${s6.spin.toFixed(2)} rad/s, turned ${s6.yaw.toFixed(2)}`);
+    m.fling(99);
+    check('mouse: a fling is capped at the same top speed as the hands', run1(m, 9000, 0.02).spin <= TUNING.spinMax + 1e-9);
+  }
+  {
+    const m = fresh();
+    m.show(undefined, 0.5);
+    m.resizeBy(10);
+    check('mouse: resizing is capped at the largest size', run1(m, 0, 0.05).diameter === TUNING.diameterMax);
+    m.resizeBy(0.001);
+    check('mouse: and at the smallest', run1(m, 100, 0.05).diameter === TUNING.diameterMin);
+    m.moveBy(99, 99);
+    const s = run1(m, 200, 0.05);
+    check('mouse: moving keeps the middle of the globe inside the picture', s.center.x === ASPECT && s.center.y === 1);
+    m.moveTo(-5, -5);
+    const t = run1(m, 300, 0.05);
+    check('mouse: on every side', t.center.x === 0 && t.center.y === 0);
+  }
+  {
+    const m = fresh();
+    m.show();
+    m.faceTo(77.2, 28.6);
+    const mid = run1(m, 0, 0.2);
+    const end = run1(m, 200, 2.5);
+    const want = facing(77.2, 28.6);
+    const wrap = (a: number): number => ((a % (2 * Math.PI)) + 3 * Math.PI) % (2 * Math.PI) - Math.PI;
+    check('face: it turns smoothly (not in one jump) and ends facing the place', mid.aiming && Math.abs(wrap(mid.yaw - want.yaw)) > 0.05 && !end.aiming && Math.abs(wrap(end.yaw - want.yaw)) < 1e-6 && Math.abs(end.tilt - want.tilt) < 1e-6, `yaw off by ${wrap(end.yaw - want.yaw).toExponential(1)}`);
+    check('face: and then it holds still', run1(m, 5000, 1).yaw === end.yaw);
+  }
+  {
+    // Starting just short of a full turn, facing a place a little further round must go forward, not nearly all the way back.
+    const m = fresh();
+    m.show();
+    m.turn(6.0, 0);
+    run1(m, 0, 0.05);
+    const want = facing(-90 - ((6.0 + 0.2) * 180) / Math.PI, 0); // yaw 6.2 in effect
+    m.faceTo(-90 - ((6.0 + 0.2) * 180) / Math.PI, 0);
+    const end = run1(m, 100, 2.5);
+    check('face: it takes the short way round', Math.abs(end.yaw - 6.2) < 1e-3 || Math.abs(end.yaw - (6.2 - 2 * Math.PI)) < 1e-3, `ended at ${end.yaw.toFixed(3)}; want ${want.yaw.toFixed(3)}`);
+    const m2 = fresh();
+    m2.show();
+    m2.faceTo(77.2, 28.6);
+    run1(m2, 0, 0.1);
+    m2.turn(0.1, 0);
+    check('face: a drag cancels it', !run1(m2, 100, 0.05).aiming);
+  }
+  {
+    const m = fresh();
+    m.show();
+    check('idle spin: with none set, a still globe is not redrawn', !run1(m, 0, 1).changed);
+    m.setIdleSpin(0.2);
+    const a = run1(m, 2000, 0.01);
+    const b = run1(m, 2100, 2);
+    check('idle spin: a slow turn at the rate asked, and it counts as a change', Math.abs(b.yaw - a.yaw - 0.4) < 0.02 && b.changed, `turned ${(b.yaw - a.yaw).toFixed(3)} in 2 s`);
+    m.setPaused(true);
+    const c = run1(m, 5000, 1);
+    check('idle spin: paused holds it still', Math.abs(c.yaw - b.yaw) < 0.02 && !c.changed);
+    m.setPaused(false);
+    m.faceTo(0, 0);
+    const d = run1(m, 7000, 0.05);
+    check('idle spin: and is off while it turns to face a place', d.aiming);
+    m.hide();
+    const e = run1(m, 9000, 1);
+    const f = run1(m, 10100, 1);
+    check('idle spin: and while the globe is hidden', Math.abs(e.yaw - f.yaw) < 1e-9);
+  }
+  {
+    // Opened with the mouse, the hands can still take it: pinch together, pull apart, and it opens between them (the same gesture).
+    const m = new GestureMachine(ASPECT);
+    m.show(L(0.3, 0.3), 0.3);
+    const { frames } = run({ ...openKeys() }, 3, m);
+    const s = last(frames).state;
+    check('hands after the mouse: pinching together and pulling apart still takes the globe to the hands', events(frames).includes('open') && Math.abs(s.center.x - MID) < 0.1 && s.visible, `centre ${s.center.x.toFixed(2)}`);
+  }
+  {
+    const m = new GestureMachine(ASPECT);
+    m.show();
+    m.fling(1.5);
+    const { frames } = run({ left: [{ t: 0, pose: 'pinch' as Pose, at: L(MID - 0.3) }], right: [{ t: 0, pose: 'pinch' as Pose, at: L(MID + 0.3) }] }, 1.5, m);
+    check('hands after the mouse: pinching with both hands catches a globe the mouse flung', events(frames).includes('catch') && Math.abs(last(frames).state.spin) < 1e-6);
+  }
+  {
+    const m = fresh();
+    m.show();
+    m.faceTo(10, 10);
+    m.resetHands();
+    check('resetHands(): the globe stays where it is and where it is turning', run1(m, 0, 0.05).visible && run1(m, 100, 0.05).aiming);
+  }
+}
+
+// ---- a tap with one hand ------------------------------------------------------------------------------------------
+{
+  const { TapDetector } = await import(src + 'globe/tap.ts');
+  /** Scripted hands through the rig into a tap detector. Returns every tap and when it was made. */
+  const taps = (script: Script, seconds: number): { t: number; x: number; y: number }[] => {
+    const rig = new HandRig(ASPECT, ASPECT);
+    const det = new TapDetector();
+    const found: { t: number; x: number; y: number }[] = [];
+    let next = 0;
+    for (let t = 0; t <= seconds + 1e-9; t += 1 / 60) {
+      const ms = 1_000_000 + t * 1000;
+      if (t >= next) {
+        next += 1 / 15;
+        const hands = [];
+        for (const [label, keys] of [['Left', script.left], ['Right', script.right]] as const) {
+          const k = at(keys, t);
+          if (k && !k.lost) hands.push(poseHand(k.pose, k.at, label, ASPECT, { palm: 0.13 }));
+        }
+        rig.push(ms, hands);
+      }
+      rig.tick(ms);
+      const hit = det.update(rig.frame(ms));
+      if (hit) found.push({ t, ...hit });
+    }
+    return found;
+  };
+  const rest = (x: number): Key[] => [{ t: 0, pose: 'open', at: L(x, 0.8) }];
+  const tapKeys = (x: number, y: number, hold: number): Key[] => [
+    { t: 0, pose: 'open', at: L(x, y) },
+    { t: 0.5, pose: 'pinch', at: L(x, y) },
+    { t: 0.5 + hold, pose: 'open', at: L(x, y) },
+  ];
+
+  const one = taps({ left: tapKeys(MID - 0.2, 0.45, 0.25), right: rest(MID + 0.5) }, 2);
+  check('tap: a quick pinch and let go with one hand makes one tap, where the fingers met', one.length === 1 && Math.abs(one[0].x - (MID - 0.2)) < 0.03 && Math.abs(one[0].y - 0.45) < 0.03, JSON.stringify(one));
+  check('tap: the other hand works as well', taps({ left: rest(MID - 0.5), right: tapKeys(MID + 0.2, 0.5, 0.25) }, 2).length === 1);
+  check('tap: a pinch held too long is not a tap', taps({ left: tapKeys(MID - 0.2, 0.45, 1.2), right: rest(MID + 0.5) }, 3).length === 0);
+  const slide: Key[] = [{ t: 0, pose: 'open', at: L(MID - 0.3, 0.5) }, { t: 0.5, pose: 'pinch', at: L(MID - 0.3, 0.5) }, { t: 0.7, pose: 'pinch', at: L(MID - 0.1, 0.5) }, { t: 0.75, pose: 'open', at: L(MID - 0.1, 0.5) }];
+  check('tap: a pinch that moves is a drag, not a tap', taps({ left: slide, right: rest(MID + 0.5) }, 2).length === 0);
+  const both = taps({ left: tapKeys(MID - 0.3, 0.5, 0.25), right: tapKeys(MID + 0.3, 0.5, 0.25) }, 2);
+  check('tap: two hands pinching together are moving the globe, not tapping', both.length === 0, JSON.stringify(both));
+  const spinning = taps({ left: tapKeys(MID - 0.3, 0.5, 0.3), right: [{ t: 0, pose: 'two', at: L(MID + 0.3, 0.6) }] }, 2);
+  check('tap: a pinch while the other hand shows two fingers is a spin, not a tap', spinning.length === 0);
+  const lost = taps({ left: [{ t: 0, pose: 'open', at: L(MID - 0.2) }, { t: 0.5, pose: 'pinch', at: L(MID - 0.2) }, { t: 0.7, pose: 'pinch', at: L(MID - 0.2), lost: true }], right: rest(MID + 0.5) }, 2);
+  check('tap: a hand that is lost while pinching is not a tap', lost.length === 0);
+  check('tap: two taps in a row make two', taps({ left: [...tapKeys(MID - 0.2, 0.5, 0.2), { t: 1.6, pose: 'pinch', at: L(MID - 0.2, 0.5) }, { t: 1.85, pose: 'open', at: L(MID - 0.2, 0.5) }], right: rest(MID + 0.5) }, 3).length === 2);
+}
+
 // ---- the instructions ---------------------------------------------------------------------------------------------
 {
   const { STEPS, stepFor } = await import(src + 'globe/guidance.ts');

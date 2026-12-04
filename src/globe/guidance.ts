@@ -46,6 +46,20 @@ export const STEPS: Step[] = [
   },
 ];
 
+/** The mouse, which is not a state of the gestures: it has no step to point at, so it is listed on its own. */
+export const MOUSE_STEP: Omit<Step, 'mode'> = {
+  title: 'Use the mouse',
+  text: 'Press Open globe. Drag the globe to turn it, and scroll over it to resize it. Click a country to read about it; click the sea or press Escape to put the card away. Hold Shift and drag to move the globe.',
+  hint: 'Drag to turn the globe, scroll to resize it, click a country.',
+};
+
+/** Picking a country with a hand: also not a state of the gestures, because it is over in a moment. */
+export const TAP_STEP: Omit<Step, 'mode'> = {
+  title: 'Pick a country',
+  text: 'With the globe open, pinch and let go quickly with one hand over a country. Pinching with both hands, or holding the pinch, moves the globe instead.',
+  hint: 'Pinch and let go over a country to pick it.',
+};
+
 /** Which step to point at for a state of the gestures. */
 export function stepFor(mode: Mode): Step {
   return STEPS.find((s) => s.mode === mode) ?? STEPS[0];

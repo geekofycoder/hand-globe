@@ -9,12 +9,20 @@ published with the site as well as being in the repository.
 - **world-atlas** by Mike Bostock, ISC licence, text in `LICENSES/world-atlas-ISC.txt`, which redistributes **Natural Earth** (https://www.naturalearthdata.com/)
   version 4.1.0 as TopoJSON. Natural Earth says its data is in the public domain. The land outlines and country borders on the
   globe come from it, and no image is used.
+- **Natural Earth** table of countries (https://www.naturalearthdata.com/), public domain: the names, regions, capitals and
+  population estimates on the country card are in `src/globe/country-data.ts`, generated from the GitHub copy of Natural Earth's 1:50 million countries
+  and 1:10 million populated places by `scripts/build-country-data.mjs`. Where Natural Earth is ambiguous (several capitals, a
+  disputed status) a short list of choices in that script says which was made.
 - **spatial-mirror** by Sujal Raj Pradhan (https://github.com/SujalPradhan/spatial-mirror), MIT licence, text in
   `LICENSES/spatial-mirror-MIT.txt`. `hand-worker.js` is adapted from that repository's hand worker, and the vendored
   MediaPipe files below were taken from its `public/` folder.
 - **MediaPipe Tasks Vision** 1.1.1 (Google), Apache-2.0, text in `public/vendor/mediapipe/LICENSE.txt`.
   Files: `public/vendor/mediapipe/vision_bundle.js` and `public/vendor/mediapipe/wasm/vision_wasm_internal.{js,wasm}`.
   Only the SIMD runtime is kept; the tracker picks it by default in any current browser.
+- **MediaPipe Tasks Vision** 1.2.3 (Google), Apache-2.0, text in `public/vendor/mediapipe/LICENSE.txt`. Files used only on Google
+  Meet, where the hand model runs on the page's own thread: `public/vendor/mediapipe-module/vision_bundle.mjs` and
+  `vision_wasm_module_internal.{js,wasm}`, unmodified copies of the files from the same package that the Gesture Reactions for Meet
+  project ships.
 - **Hand landmarker model** (Google, Apache-2.0): `public/models/hand_landmarker.task`.
   Source: https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task
   SHA-256 `fbc2a30080c3c557093b5ddfc334698132eb341044ccee322ccf8bcf3607cde1` (as recorded by spatial-mirror, and checked in

@@ -1,0 +1,270 @@
+// The globe in your Google Meet video. The bookmark downloads this file as text and runs it inside Meet's own page (see
+// bookmarklet.ts). It wraps the camera (camera.ts) so that every frame goes through here, finds the hands in a small copy
+// of the frame (hand-model.ts), and while the globe is open draws it, the picked country and its card onto the frame
+// before it goes on to Meet. Everyone in the call then sees it, because it is part of the video. Nothing is uploaded.
+//
+// The hands, the gestures, the globe and the facts are the same code as the page bookmark's, so it behaves the same:
+// pinch with both hands together and pull apart to open it, and so on. The panel (panel.ts) does what the mouse does there.
+//
+// The picture the person sees in Meet is a mirror of the video that is sent. The gestures work in what the person sees. So the
+// globe is drawn in the video at the mirrored place, and turned the opposite way: it is a normal globe, and in the video it
+// turns the way the hand moves (and in the person's own mirror too). Turning it the opposite way also reverses which longitude
+// is in front for a given turn, which is why picking and facing a country go through `framePose` and `mirrorLon` below.
+
+import { prepareCardCanvas } from './draw-card.ts';
+import { installCamera } from './camera.ts';
+import type { Camera, Pipeline } from './camera.ts';
+import { HandModel } from './hand-model.ts';
+import { createPanel } from './panel.ts';
+import type { PanelInfo } from './panel.ts';
+import { factCard, allTitles, findCountry } from '../globe/facts.ts';
+import type { FactCard } from '../globe/facts.ts';
+import type { Country } from '../globe/geo.ts';
+import { GestureMachine } from '../globe/gestures.ts';
+import type { GlobeState } from '../globe/gestures.ts';
+import { HandRig } from '../globe/hand-rig.ts';
+import { drawHighlight } from '../globe/highlight.ts';
+import { GlobeScene, textureWidthFor } from '../globe/scene.ts';
+import { TapDetector } from '../globe/tap.ts';
+import { lonLatAt } from '../globe/view.ts';
+import type { Pose } from '../globe/view.ts';
+import { getAtlas } from '../globe/world.ts';
+import type { RawHandLike } from '../common/hand-input.ts';
+
+const IDLE_SPIN = 0.1;
+const OPEN_DIAMETER = 0.5;
+
+(() => {
+  const script = document.currentScript as HTMLScriptElement | null;
+  const base = script?.dataset.base ?? '';
+  /** Scripted hands can be fed in by the browser checks, but only when the script tag says so. The bookmark never does. */
+  const test = script?.dataset.test === '1';
+  const w = window as unknown as Record<string, unknown>;
+  if (w.__handGlobe) {
+    (w.__handGlobe as { show(): void }).show();
+    return;
+  }
+
+  const reduce = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  let aspect = 16 / 9;
+  let rig = new HandRig(aspect, aspect);
+  const machine = new GestureMachine(aspect);
+  machine.setIdleSpin(reduce ? 0 : IDLE_SPIN);
+  const taps = new TapDetector();
+  let state: GlobeState = machine.update(rig.frame(0));
+  let selected: Country | null = null;
+  let fact: FactCard | null = null;
+  let slowTurn = !reduce;
+
+  const model = new HandModel();
+  let scene: GlobeScene | null = null;
+  let sceneError = '';
+  const sceneCanvas = document.createElement('canvas');
+  let frames = 0;
+  let detecting = false;
+  let lastDetect = 0;
+  let handsSeen = false;
+  let handsAt = 0;
+
+  /** Where the globe is in the video that is sent: at the mirrored place, turned the opposite way. */
+  const framePose = (): Pose => ({ cx: aspect - state.center.x, cy: state.center.y, radius: state.diameter / 2, yaw: -state.yaw, tilt: state.tilt });
+  /** The longitude to give the gestures so that, after the globe is turned the opposite way for the video, this longitude faces front. */
+  const mirrorLon = (lon: number): number => -180 - lon;
+
+  // ---------------------------------------------------------------- what is picked
+
+  const atlas = getAtlas();
+  function select(c: Country | null): void {
+    selected = c;
+    fact = c ? factCard(atlas, c) : null;
+    if (c) {
+      if (!state.visible) machine.show(undefined, OPEN_DIAMETER);
+      machine.faceTo(mirrorLon(c.centre[0]), c.centre[1]);
+    }
+    machine.setPaused(c !== null);
+    refresh();
+  }
+
+  // ---------------------------------------------------------------- every frame of the camera
+
+  const camera: Camera = installCamera({
+    changed: () => refresh(),
+    frame: (p, frame) => process(p, frame),
+  });
+
+  function tick(now: number): void {
+    rig.tick(now);
+    const fr = rig.frame(now);
+    state = machine.update(fr);
+    const tap = taps.update(fr);
+    if (tap && state.visible) {
+      const at = lonLatAt(framePose(), aspect - tap.x, tap.y);
+      const hit = at ? atlas.at(at[0], at[1]) : null;
+      if (hit || selected) select(hit && hit !== selected ? hit : null);
+    }
+  }
+
+  function feed(hands: RawHandLike[]): void {
+    const now = performance.now();
+    rig.push(now, hands);
+    state = machine.update(rig.frame(now));
+    handsSeen = hands.length > 0;
+    if (handsSeen) handsAt = now;
+  }
+
+  /** A small copy of the frame goes to the hand model, a few times a second (more while hands are in view), one at a time. */
+  function maybeDetect(p: Pipeline, frame: VideoFrame, now: number): void {
+    if (!model.ready || detecting || p !== camera.newest()) return;
+    if (now - lastDetect < (now - handsAt < 1500 ? 66 : 200)) return;
+    detecting = true;
+    lastDetect = now;
+    const copy = frame.clone();
+    const scale = Math.min(1, 512 / frame.displayWidth);
+    createImageBitmap(copy, { resizeWidth: Math.round(frame.displayWidth * scale), resizeHeight: Math.round(frame.displayHeight * scale), resizeQuality: 'low' })
+      .then((bitmap) => {
+        try {
+          const hands = model.detect(bitmap, performance.now());
+          if (!test) feed(hands); // with scripted hands in a test, the camera's own (empty) results would wipe them out
+        } catch (error) {
+          console.warn('[Hand globe] Hand detection failed on a frame.', error);
+        } finally {
+          bitmap.close();
+        }
+      })
+      .catch(() => {})
+      .finally(() => {
+        copy.close();
+        detecting = false;
+      });
+  }
+
+  function process(p: Pipeline, frame: VideoFrame): VideoFrame {
+    frames++;
+    const width = frame.displayWidth;
+    const height = frame.displayHeight;
+    if (width / height !== aspect) {
+      aspect = width / height;
+      rig = new HandRig(aspect, aspect);
+      machine.setAspect(aspect);
+      scene?.resize(width, height, 1);
+    }
+    const now = performance.now();
+    tick(now);
+    maybeDetect(p, frame, now);
+    if (!scene || (!state.visible && !scene.isFading(false))) return frame; // nothing to draw: the frame goes through untouched
+
+    if (!p.canvas || p.canvas.width !== width || p.canvas.height !== height) {
+      p.canvas = new OffscreenCanvas(width, height);
+      p.ctx = p.canvas.getContext('2d', { alpha: false });
+      scene.resize(width, height, 1);
+    }
+    const ctx = p.ctx!;
+    ctx.drawImage(frame, 0, 0, width, height);
+
+    // The globe is where the person's hands are in the mirror; the video is not mirrored, so it goes to the other side and turns the other way.
+    const pose = framePose();
+    const centre = { x: pose.cx, y: pose.cy };
+    scene.render({ visible: state.visible, center: centre, diameter: state.diameter, yaw: pose.yaw, tilt: pose.tilt }, now);
+    ctx.drawImage(sceneCanvas, 0, 0, width, height);
+    if (state.visible && selected) {
+      drawHighlight(ctx, pose, height, { selected, hover: null }, now, reduce);
+      if (fact) prepareCardCanvas(ctx, fact, centre.x * height, centre.y * height, (state.diameter / 2) * height, width, height);
+    }
+    const out = new VideoFrame(p.canvas, { timestamp: frame.timestamp, alpha: 'discard' });
+    frame.close();
+    return out;
+  }
+
+  // ---------------------------------------------------------------- the panel
+
+  const panel = createPanel(
+    {
+      toggleGlobe: () => {
+        if (state.visible) {
+          select(null);
+          machine.hide();
+        } else {
+          machine.show(undefined, OPEN_DIAMETER);
+        }
+        refresh();
+      },
+      pick: (text) => {
+        const c = findCountry(atlas, text);
+        if (c) select(c);
+      },
+      clear: () => select(null),
+      size: (d) => machine.resizeTo(d),
+      place: (where) => {
+        machine.moveTo(aspect * (where === 'left' ? 0.22 : where === 'right' ? 0.78 : 0.5), 0.5);
+      },
+      slowTurn: (on) => {
+        slowTurn = on;
+        machine.setIdleSpin(on && !reduce ? IDLE_SPIN : 0);
+      },
+    },
+    allTitles(atlas).map((x) => x.title),
+  );
+
+  function info(): PanelInfo {
+    let status = 'Watching for hands';
+    let stateName: PanelInfo['state'] = 'live';
+    let hint = '';
+    if (!camera.supported) {
+      stateName = 'error';
+      status = 'Not supported here';
+      hint = "This browser cannot draw into Meet's video. Use a current version of Chrome or Edge.";
+    } else if (sceneError) {
+      stateName = 'error';
+      status = "Can't draw the globe";
+      hint = sceneError;
+    } else if (!camera.newest()) {
+      stateName = 'warn';
+      status = 'Waiting for your camera';
+      hint = "Turn your camera off and on once with Meet's camera button. The bookmark can only see a camera that Meet starts after it ran.";
+    } else if (model.state === 'error') {
+      stateName = 'error';
+      status = "Hands are off";
+      hint = `The hand model did not load (${model.error}). The buttons here still work.`;
+    } else if (model.state !== 'ready') {
+      stateName = 'busy';
+      status = 'Loading the hand model…';
+    } else if (state.visible) {
+      status = 'Globe is on';
+    }
+    return { state: stateName, status, hint, open: state.visible, size: state.diameter, slowTurn, fact };
+  }
+  function refresh(): void {
+    panel.update(info());
+    panel.host.dataset.selected = selected?.name ?? '';
+    panel.host.dataset.globe = state.visible ? 'open' : 'hidden';
+  }
+  window.setInterval(refresh, 700);
+  refresh();
+
+  // ---------------------------------------------------------------- start
+
+  function buildScene(): void {
+    try {
+      scene = new GlobeScene(sceneCanvas, { textureWidth: textureWidthFor(0.95 * Math.min(1080, 720)) });
+      scene.resize(Math.round(aspect * 720), 720, 1);
+    } catch {
+      sceneError = 'This browser could not start WebGL.';
+    }
+    refresh();
+  }
+  window.setTimeout(buildScene, 300);
+  void model.load(base + 'vendor/', base + 'models/hand_landmarker.task').then(refresh);
+
+  window.addEventListener('message', (e: MessageEvent) => {
+    const data = e.data as { source?: string; hands?: RawHandLike[] } | null;
+    if (test && e.source === window && data?.source === 'hand-globe-test' && Array.isArray(data.hands)) feed(data.hands);
+  });
+  if (test) {
+    w.__handGlobeDebug = () => {
+      const p = framePose();
+      return { frames, visible: state.visible, mode: state.mode, yaw: state.yaw, aiming: state.aiming, selected: selected?.name ?? null, model: model.state, delegate: model.delegate, camera: !!camera.newest(), scene: !!scene, facing: lonLatAt(p, p.cx, p.cy) };
+    };
+  }
+
+  Object.defineProperty(window, '__handGlobe', { value: Object.freeze({ show: () => panel.setOpen(true) }) });
+})();

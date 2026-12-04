@@ -6,13 +6,15 @@
   "description": "A 3D globe you open, move, resize and spin with your hands, in the browser, with a webcam.",
   "scripts": {
     "dev": "vite",
-    "build": "tsc --noEmit && vite build",
+    "build": "tsc --noEmit && vite build && vite build -c vite.meet.config.ts",
     "check": "tsc --noEmit",
     "preview": "vite preview",
-    "test": "node scripts/check-gestures.mts && node scripts/check-bookmarklet.mts",
+    "test": "node scripts/check-gestures.mts && node scripts/check-geo.mts && node scripts/check-bookmarklet.mts",
     "test:browser": "node scripts/browser-check.mjs",
     "deploy": "node scripts/deploy.mjs",
-    "test:live": "SITE_URL=https://geekofycoder.github.io/hand-globe node scripts/browser-check.mjs"
+    "test:live": "SITE_URL=https://geekofycoder.github.io/hand-globe node scripts/browser-check.mjs",
+    "data": "node scripts/build-country-data.mjs",
+    "test:meet": "node scripts/meet-check.mjs"
   },
   "devDependencies": {
     "@types/d3-geo": "3.1.1",

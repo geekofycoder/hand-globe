@@ -1,6 +1,6 @@
 import './style.css';
 import { bookmarkletHref } from './bookmarklet.ts';
-import { STEPS } from './globe/guidance.ts';
+import { MOUSE_STEP, STEPS, TAP_STEP } from './globe/guidance.ts';
 
 const REPO = 'https://github.com/geekofycoder/hand-globe';
 
@@ -20,7 +20,7 @@ export function renderInstructions(root: HTMLElement): void {
     <main class="shell">
       <header class="top">
         <h1>Hand globe</h1>
-        <p>Open a 3D globe over any web page and move it with your hands. The camera and the hand tracking run in your browser, and the video is not sent anywhere.</p>
+        <p>Open a 3D globe over any web page. Turn it with the mouse or your hands, and click a country to read about it. The camera and the hand tracking run in your browser, and the video is not sent anywhere.</p>
       </header>
 
       <section class="block">
@@ -28,6 +28,7 @@ export function renderInstructions(root: HTMLElement): void {
         <p>Drag this button to your bookmarks bar.</p>
         <p><a id="bookmarklet" class="btn primary" href="#">Hand globe</a></p>
         <p class="muted">If you cannot drag it, copy the code and paste it as the address of a new bookmark.</p>
+        <p class="note">Added a Hand globe bookmark before 3 December 2026 (the day the mouse, the country cards and Google Meet were added)? Delete it and drag this button again. The old one cannot pass the mouse to the globe, and the page will say so.</p>
         <div class="row">
           <button type="button" class="btn" id="copy">Copy the bookmarklet code</button>
           <button type="button" class="btn" id="try">Try it on this page</button>
@@ -39,16 +40,43 @@ export function renderInstructions(root: HTMLElement): void {
       <section class="block">
         <h2>Use it</h2>
         <ol>
-          <li>Go to any page and click the bookmark.</li>
-          <li>Allow the camera when the browser asks. It asks the first time you use it on a site, and remembers your answer for that site.</li>
-          <li>Make the gestures below. A card on the page shows them too, and the How to use button brings it back.</li>
-          <li>Click Close globe, press Escape, or click the bookmark again to put it away. Clicks on the page still work while the globe is open.</li>
+          <li>Go to any page and click the bookmark. Buttons appear at the bottom left of the page.</li>
+          <li>Press Open globe. The globe appears in the middle of the page, turning slowly.</li>
+          <li>Use the mouse, or allow the camera when the browser asks and use your hands. The camera is optional, and the mouse works without it. The browser asks the first time you use it on a site, and remembers your answer for that site.</li>
+          <li>The How to use button brings the instructions back. Click Close globe, press Escape, or click the bookmark again to put it away. Clicks on the page still work everywhere except on the globe.</li>
         </ol>
       </section>
 
       <section class="block">
-        <h2>Gestures</h2>
+        <h2>With the mouse</h2>
+        <dl id="mouse"></dl>
+      </section>
+
+      <section class="block">
+        <h2>With your hands</h2>
         <dl id="gestures"></dl>
+      </section>
+
+      <section class="block">
+        <h2>The card about a country</h2>
+        <p>Click a country and the globe turns to face it. The country is picked out and a card beside it gives its capital, population and area, and a few sentences about its size and neighbours.</p>
+        <p class="muted">Everything on the card is worked out from two sources: the map itself (area and neighbours) and Natural Earth's table (names, regions, capitals and population). Nothing is written by hand for a particular country. The population is Natural Earth's estimate for the year shown, usually 2019, so a ranking is said as "one of the 5 largest" and never as an exact place. Areas are measured from a map at 1:50 million, so small islands and small states are rough. Where a country's status is disputed, the card says so and shows it as Natural Earth draws it.</p>
+      </section>
+
+      <section class="block">
+        <h2>Camera view</h2>
+        <p>Press Camera view to see yourself full window, with the globe in your hands, as in the video that started this project. Press it again to go back to the page.</p>
+      </section>
+
+      <section class="block">
+        <h2>In Google Meet</h2>
+        <p>On meet.google.com the bookmark does something different: it puts the globe into your own camera video, so everyone in the call sees it, not only you.</p>
+        <ol>
+          <li>Join your call and click the bookmark. A small panel appears at the top left of Meet.</li>
+          <li>Turn your camera off and on once with Meet's camera button. The bookmark can only see a camera that Meet starts after the bookmark ran, and the panel reminds you until it can see one.</li>
+          <li>Press Show globe in my video, or open it with your hands as above. Type a country in the panel, or pick one with a quick pinch, and a card about it is drawn into your video beside the globe.</li>
+        </ol>
+        <p class="muted">Your own preview in Meet is a mirror of the video that is sent, so writing in it looks backwards to you and reads correctly to everyone else. The panel shows the same facts for you to read. The hand tracking runs on Meet's page and downloads about 25 MB the first time. Click the bookmark again after a reload or a new meeting.</p>
       </section>
 
       <section class="block">
@@ -56,8 +84,9 @@ export function renderInstructions(root: HTMLElement): void {
         <ul>
           <li>It was built and checked in Chrome. Other Chromium browsers, such as Edge and Brave, should work too. The first start loads about 22 MB of hand-tracking files.</li>
           <li>Some sites do not allow embedded pages, and some do not allow them to use the camera. There the bookmark says so, and the globe cannot run.</li>
-          <li>The gesture settings have not been tried with real hands yet, so they may need adjusting.</li>
-          <li>The map is drawn from Natural Earth data. The source code, the libraries and their licences are at <a href="${REPO}">github.com/geekofycoder/hand-globe</a>.</li>
+          <li>The gesture settings, including the quick pinch that picks a country, have not been tried with real hands yet, so they may need adjusting.</li>
+          <li>The Google Meet part was checked against a stand-in page that sends the same security rules as Meet, not in a live call.</li>
+          <li>The map, and the names, capitals and populations on the country card, come from Natural Earth data. The source code, the libraries and their licences are at <a href="${REPO}">github.com/geekofycoder/hand-globe</a>.</li>
         </ul>
       </section>
     </main>`;
@@ -84,12 +113,16 @@ export function renderInstructions(root: HTMLElement): void {
     location.href = href;
   });
 
-  const list = root.querySelector('#gestures')!;
-  for (const step of STEPS) {
-    const dt = document.createElement('dt');
-    dt.textContent = step.title;
-    const dd = document.createElement('dd');
-    dd.textContent = step.text;
-    list.append(dt, dd);
-  }
+  const fill = (id: string, steps: { title: string; text: string }[]): void => {
+    const list = root.querySelector(id)!;
+    for (const step of steps) {
+      const dt = document.createElement('dt');
+      dt.textContent = step.title;
+      const dd = document.createElement('dd');
+      dd.textContent = step.text;
+      list.append(dt, dd);
+    }
+  };
+  fill('#mouse', [MOUSE_STEP]);
+  fill('#gestures', [...STEPS, TAP_STEP]);
 }

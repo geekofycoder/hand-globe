@@ -1,5 +1,5 @@
-// Browser checks, with Chrome and its test camera: the instructions page, the bookmarklet over four kinds of page, and the
-// globe driven by scripted hands. It serves the built site (npm run build first) and some host pages by itself.
+// Browser checks, with Chrome and its test camera: the instructions page, the bookmarklet over four kinds of page, the globe
+// driven by scripted hands and by the mouse, the country cards, and the camera view. It serves the built site (npm run build first) and some host pages by itself.
 // Run: npm run test:browser      Set CHROME to the path of Chrome if it is not in the usual place.
 // Set SHOTS to a folder to also save screenshots there. Set SITE_URL (for example https://geekofycoder.github.io/hand-globe)
 // to run the same checks against a published copy instead of the local build.
@@ -20,6 +20,10 @@ const SHOTS = process.env.SHOTS;
 if (SHOTS) mkdirSync(SHOTS, { recursive: true });
 const { bookmarkletCode } = await import(new URL('../src/bookmarklet.ts', import.meta.url).href);
 const { poseHand } = await import(new URL('../src/globe/synthetic.ts', import.meta.url).href);
+const { project } = await import(new URL('../src/globe/view.ts', import.meta.url).href);
+const { facing } = await import(new URL('../src/globe/view.ts', import.meta.url).href);
+const { buildAtlas } = await import(new URL('../src/globe/geo.ts', import.meta.url).href);
+const atlas = buildAtlas(JSON.parse(readFileSync(new URL('../node_modules/world-atlas/countries-50m.json', import.meta.url), 'utf8')));
 
 const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml', '.wasm': 'application/wasm', '.json': 'application/json', '.task': 'application/octet-stream' };
 const listen = (server) => new Promise((resolve) => server.listen(0, '127.0.0.1', () => resolve(server.address().port)));
@@ -117,6 +121,60 @@ const globePixels = (frame) =>
       ),
   );
 
+/** Places to look for, with the name the map and the card use for each. */
+const CANDIDATES = [
+  ['Brazil', -52, -10, 'Brazil'], ['United States of America', -100, 39, 'United States'], ['India', 78, 22, 'India'], ['Russia', 95, 62, 'Russia'],
+  ['China', 103, 36, 'China'], ['Australia', 134, -25, 'Australia'], ['Egypt', 30, 27, 'Egypt'], ['South Africa', 25, -29, 'South Africa'],
+  ['Mexico', -102, 23, 'Mexico'], ['Canada', -100, 58, 'Canada'],
+];
+/** Where a longitude and latitude are on the screen now, worked out from the globe's own state with the same maths the scene uses. */
+async function screenOf(frame, lon, lat) {
+  const st = await frame.evaluate(() => ({ yaw: +app.dataset.yaw, tilt: +app.dataset.tilt, d: +app.dataset.diameter, cx: +app.dataset.cx, cy: +app.dataset.cy, h: innerHeight }));
+  const at = project({ cx: st.cx, cy: st.cy, radius: st.d / 2, yaw: st.yaw, tilt: st.tilt }, lon, lat);
+  return { x: at.x * st.h, y: at.y * st.h, depth: at.depth };
+}
+/**
+ * Clicks the most face-on of the places above and returns it, or null if no country was picked. The pointer rests on the
+ * globe first, which holds its slow turn still. A globe that is still coasting moves between looking and clicking, so a miss is
+ * tried again: the click itself takes hold of it and stops it.
+ */
+async function pickCountry(p, frame, skip) {
+  const st = await frame.evaluate(() => ({ cx: +app.dataset.cx, cy: +app.dataset.cy, h: innerHeight }));
+  await p.mouse.move(st.cx * st.h, st.cy * st.h);
+  await p.mouse.move(st.cx * st.h + 2, st.cy * st.h);
+  await p.waitForTimeout(150);
+  for (let attempt = 0; attempt < 4; attempt++) {
+    let best = null;
+    for (const c of CANDIDATES) {
+      if (c[3] === skip) continue;
+      const at = await screenOf(frame, c[1], c[2]);
+      if (!best || at.depth > best.at.depth) best = { c, at };
+    }
+    if ((await frame.evaluate(() => document.getElementById('app').dataset.country)) === best.c[3]) return best.c; // already picked: a click would put it away
+    await p.mouse.move(best.at.x, best.at.y);
+    await p.mouse.move(best.at.x + 1, best.at.y);
+    await p.mouse.click(best.at.x + 1, best.at.y);
+    if (await waitIn(frame, (n) => document.getElementById('app').dataset.country === n, best.c[3], 1500)) return best.c;
+  }
+  return null;
+}
+
+/** Waits until the globe has turned to face this country. The page sets its "aiming" flag a frame after the click, so the flag cannot be trusted to mean "done" this early; the orientation can. */
+function waitFacing(frame, name) {
+  const f = facing(...atlas.byName.get(name).centre);
+  return waitIn(
+    frame,
+    ([yaw, tilt]) => {
+      const a = +document.getElementById('app').dataset.yaw;
+      const t = +document.getElementById('app').dataset.tilt;
+      const d = ((((a - yaw + Math.PI) % (2 * Math.PI)) + 2 * Math.PI) % (2 * Math.PI)) - Math.PI;
+      return Math.abs(d) < 0.01 && Math.abs(t - tilt) < 0.01;
+    },
+    [f.yaw, Math.max(-1.3, Math.min(1.3, f.tilt))],
+    8000,
+  );
+}
+
 /**
  * Scripted hands, sent into the frame the way the tracker would (only a frame whose address says ?test=1 listens).
  * Each key is { t, pose, x, y }; x is measured from the middle of the camera's picture.
@@ -163,7 +221,7 @@ try {
     await p.goto(`${SITE}/overlay.html`);
     await p.waitForSelector('#gestures dt');
     await p.waitForTimeout(1500);
-    check('instructions: the page explains the five steps in writing', (await p.locator('#gestures dt').count()) === 5 && /Hand globe/.test(await p.textContent('h1')));
+    check('instructions: the page explains the mouse, the hand gestures (five steps and a tap) and the country card in writing', (await p.locator('#mouse dt').count()) === 1 && (await p.locator('#gestures dt').count()) === 6 && /Hand globe/.test(await p.textContent('h1')) && /card about a country/i.test(await p.textContent('body')) && /Camera view/.test(await p.textContent('body')));
     const href = await p.getAttribute('#bookmarklet', 'href');
     check("instructions: the bookmark points at this site's own page", href.startsWith('javascript:') && decodeURIComponent(href).includes(`"${SITE}/overlay.html"`));
     const heavy = requests.filter((u) => /hand_landmarker|vision_wasm|vision_bundle|\/app-/.test(u));
@@ -196,15 +254,15 @@ try {
       return { w: r.width, h: r.height, pe: getComputedStyle(f).pointerEvents, allow: f.allow, buttons: [...document.querySelectorAll('button')].map((b) => b.textContent) };
     });
     check(`[${route}] a full-window frame, camera allowed, clicks passing through`, geo.w === 1280 && geo.h === 720 && geo.pe === 'none' && geo.allow === 'camera');
-    check(`[${route}] the page gets two buttons: How to use, and Close globe`, geo.buttons.includes('How to use') && geo.buttons.includes('Close globe') && !geo.buttons.includes('Show me how'));
+    check(`[${route}] the page gets four buttons: Open globe, Camera view, How to use and Close globe`, ['Open globe', 'Camera view', 'How to use', 'Close globe'].every((b) => geo.buttons.includes(b)) && !geo.buttons.includes('Show me how'));
     const frame = await frameOf(p);
     check(`[${route}] the camera starts inside the frame`, await waitIn(frame, () => document.getElementById('app')?.dataset.source === 'camera'));
     const px = await pixel(p, 1000, 40);
     check(`[${route}] the page shows through the frame`, px.slice(0, 3).join() === '192,57,43', px.join());
     const card = await frame.evaluate(() => ({ shown: document.querySelector('.gl-card').dataset.show, current: document.querySelector('.gl-card li[aria-current="step"] strong')?.textContent, steps: document.querySelectorAll('.gl-card li').length }));
-    check(`[${route}] before the globe is open, a written card shows the five steps and points at the first`, card.shown === 'true' && card.steps === 5 && card.current === 'Bring your hands together', JSON.stringify(card));
+    check(`[${route}] before the globe is open, a written card shows the mouse step and the hand steps, and points at the first hand step`, card.shown === 'true' && card.steps === 7 && card.current === 'Bring your hands together', JSON.stringify(card));
     const texts = () => frame.evaluate(() => [...document.querySelectorAll('.gl-card li span')].filter((s) => getComputedStyle(s).display !== 'none').length);
-    check(`[${route}] on its own the card is compact: only the step you are on shows its full text`, (await texts()) === 1, String(await texts()));
+    check(`[${route}] on its own the card is compact: only the mouse step and the step you are on show their full text`, (await texts()) === 2, String(await texts()));
     const bg = await frame.evaluate(() => getComputedStyle(document.querySelector('.gl-card')).backgroundColor);
     check(`[${route}] and it is opaque enough that the page does not show through the text`, /,\s*0\.9[4-9]\)|rgb\(/.test(bg), bg);
     await shot(p, `${route}-card`);
@@ -219,12 +277,21 @@ try {
     check(`[${route}] the globe is drawn over the page`, (await globePixels(frame)) > 5000);
     await p.waitForTimeout(500);
     await shot(p, `${route}-open`);
-    await p.click('#count');
-    check(`[${route}] a click on the page under the globe still works`, (await p.textContent('#count')) === 'Clicked 1');
+    await p.evaluate(() => { window.pageClicks = 0; document.addEventListener('click', () => window.pageClicks++); });
+    await p.mouse.click(60, 600);
+    check(`[${route}] a click on the page, away from the globe, still reaches the page`, (await p.evaluate(() => window.pageClicks)) === 1);
+    const where = await frame.evaluate(() => ({ cx: +app.dataset.cx, cy: +app.dataset.cy, d: +app.dataset.diameter, h: innerHeight }));
+    await p.mouse.move(where.cx * where.h, where.cy * where.h);
+    await p.mouse.move(where.cx * where.h + 2, where.cy * where.h);
+    await p.mouse.click(where.cx * where.h, where.cy * where.h);
+    check(`[${route}] a click on the globe does not reach the page: the globe takes it`, (await p.evaluate(() => window.pageClicks)) === 1);
+    await p.mouse.move(60, 600);
+    await p.waitForTimeout(150);
+    check(`[${route}] and moving away hands the mouse back to the page`, (await p.evaluate(() => getComputedStyle(document.getElementById('hand-globe-frame')).pointerEvents)) === 'none');
 
     await p.click('text=How to use');
     check(`[${route}] the How to use button brings the card back over an open globe`, await waitIn(frame, () => document.querySelector('.gl-card')?.dataset.show === 'true'));
-    check(`[${route}] and that card shows every step in full`, (await texts()) === 5, String(await texts()));
+    check(`[${route}] and that card shows every step in full`, (await texts()) === 7, String(await texts()));
     await shot(p, `${route}-open-help`);
     await p.click('text=How to use');
     check(`[${route}] and clicking it again puts the card away`, await waitIn(frame, () => document.querySelector('.gl-card')?.dataset.show === 'false'));
@@ -239,15 +306,289 @@ try {
     await play(frame, camAspect, [K(0, 'open', -0.55, 0.8)], [K(0, 'open', 0.55, 0.8)], 1.2);
     check(`[${route}] letting go lets it coast`, await globeIs(frame, ['coast']));
 
+    const picked = await pickCountry(p, frame);
+    check(`[${route}] clicking a country picks it, and the card names it`, !!picked && (await frame.evaluate(() => document.querySelector('.gl-fact h2')?.textContent)) === picked[3], picked?.[3]);
+    await p.keyboard.press('Escape'); // the first Escape puts the card away
+    await p.waitForTimeout(300);
+    check(`[${route}] Escape puts a picked country away first, and leaves the globe`, !!(await p.evaluate(() => document.getElementById('hand-globe-frame'))));
     await p.keyboard.press('Escape');
     await p.waitForTimeout(300);
-    check(`[${route}] Escape closes it and removes its buttons`, await p.evaluate(() => !document.getElementById('hand-globe-frame') && ![...document.querySelectorAll('button')].some((b) => b.textContent === 'Close globe')));
+    check(`[${route}] and the next Escape closes it and removes its buttons`, await p.evaluate(() => !document.getElementById('hand-globe-frame') && ![...document.querySelectorAll('button')].some((b) => b.textContent === 'Close globe')));
     await p.evaluate(testCode);
     await p.waitForSelector('#hand-globe-frame');
     await p.evaluate(testCode);
     await p.waitForTimeout(200);
     check(`[${route}] clicking the bookmark again closes it`, await p.evaluate(() => !document.getElementById('hand-globe-frame')));
     await ctx.close();
+  }
+
+  // ---- the mouse: opening, turning, resizing, moving, picking a country and its card
+  {
+    const { factCard } = await import(new URL('../src/globe/facts.ts', import.meta.url).href);
+    const { ctx, p } = await open(`${HOST}/plain`);
+    await p.evaluate(testCode);
+    await p.waitForSelector('#hand-globe-frame');
+    const frame = await frameOf(p);
+    const hold = () => p.evaluate(() => getComputedStyle(document.getElementById('hand-globe-frame')).pointerEvents);
+    const st = () => frame.evaluate(() => ({ yaw: +app.dataset.yaw, tilt: +app.dataset.tilt, d: +app.dataset.diameter, cx: +app.dataset.cx, cy: +app.dataset.cy, h: innerHeight, country: app.dataset.country, hover: app.dataset.hover, aiming: app.dataset.aiming }));
+    const buttonSays = (text) => p.waitForFunction((t) => [...document.querySelectorAll('button')].some((b) => b.textContent === t), text, { timeout: 5000 }).then(() => true, () => false);
+
+    check('mouse: nothing is shown until Open globe is pressed', await globeIs(frame, ['hidden']));
+    await p.mouse.move(640, 360);
+    await p.mouse.move(642, 360);
+    check('mouse: with no globe, the mouse over the middle of the page belongs to the page', (await hold()) === 'none');
+    await p.click('text=Open globe');
+    check('mouse: Open globe opens it, and the button then says Hide globe', (await globeIs(frame, ['idle'])) && (await buttonSays('Hide globe')));
+    check('mouse: and it is drawn', (await waitIn(frame, () => +document.getElementById('app').dataset.renders > 3)) && (await globePixels(frame)) > 5000);
+    await shot(p, 'mouse-open');
+
+    let a = await st();
+    const X = a.cx * a.h;
+    const Y = a.cy * a.h;
+    await p.mouse.move(X, Y);
+    await p.mouse.move(X + 1, Y);
+    check('mouse: over the globe, the frame takes the mouse', (await hold()) === 'auto');
+    await p.mouse.move(8, 300);
+    await p.waitForTimeout(200);
+    check('mouse: away from it, the page has it again', (await hold()) === 'none');
+
+    // Drag to the right: the surface follows the pointer, one radian for each radius of travel, and nothing is picked.
+    await p.mouse.move(X, Y);
+    await p.mouse.move(X + 1, Y);
+    a = await st();
+    await p.mouse.down();
+    for (let i = 1; i <= 10; i++) await p.mouse.move(X + 1 + i * 12, Y);
+    await p.waitForTimeout(250); // let go after resting, so it does not carry on turning
+    await p.mouse.up();
+    let b = await st();
+    const radius = (a.d / 2) * a.h;
+    check('mouse: dragging right turns the globe by the distance over the radius, and picks nothing', Math.abs(b.yaw - a.yaw - 120 / radius) < 0.04 && !b.country, `turned ${(b.yaw - a.yaw).toFixed(3)}, wanted ${(120 / radius).toFixed(3)}`);
+    a = b;
+    await p.mouse.down();
+    for (let i = 1; i <= 10; i++) await p.mouse.move(X + 121, Y + i * 6);
+    await p.waitForTimeout(250);
+    await p.mouse.up();
+    b = await st();
+    check('mouse: dragging down tips it toward you, by the same rule', Math.abs(b.tilt - a.tilt - 60 / radius) < 0.04, `tipped ${(b.tilt - a.tilt).toFixed(3)}, wanted ${(60 / radius).toFixed(3)}`);
+
+    // A fast drag let go of while still moving carries on, and slows.
+    await p.mouse.move(X - 60, Y);
+    await p.mouse.down();
+    for (let i = 1; i <= 6; i++) await p.mouse.move(X - 60 + i * 25, Y);
+    await p.mouse.up();
+    const f1 = await st();
+    await p.waitForTimeout(600);
+    const f2 = await st();
+    check('mouse: letting go of a fast drag carries on turning', f2.yaw - f1.yaw > 0.1, `${(f2.yaw - f1.yaw).toFixed(2)} rad in 0.6 s`);
+    const spinAt = () => frame.evaluate(() => +document.getElementById('app').dataset.spin);
+    const s1 = await spinAt();
+    await p.waitForTimeout(1500);
+    const s2 = await spinAt();
+    check('mouse: and it slows down on its own, the same way round', s1 > 0.5 && s2 > 0 && s2 < 0.75 * s1, `${s1.toFixed(2)} -> ${s2.toFixed(2)} rad/s`);
+
+    // Scroll to resize, and only over the globe.
+    a = await st();
+    await p.mouse.move(X, Y);
+    await p.mouse.wheel(0, -300);
+    await p.waitForTimeout(150);
+    b = await st();
+    check('mouse: scrolling up over the globe makes it bigger', b.d > a.d + 0.04, `${a.d.toFixed(2)} -> ${b.d.toFixed(2)}`);
+    await p.mouse.wheel(0, 600);
+    await p.waitForTimeout(150);
+    const c = await st();
+    check('mouse: scrolling down makes it smaller', c.d < b.d - 0.1, `${b.d.toFixed(2)} -> ${c.d.toFixed(2)}`);
+    await p.mouse.move(8, 300);
+    await p.waitForTimeout(150);
+    await p.mouse.wheel(0, -600);
+    await p.waitForTimeout(150);
+    check('mouse: scrolling away from the globe does not resize it (it scrolls the page)', Math.abs((await st()).d - c.d) < 1e-6);
+
+    // Shift and drag moves it. Taking hold stops any coasting, so the turn is measured from there.
+    a = await st();
+    const A = { x: a.cx * a.h, y: a.cy * a.h };
+    await p.mouse.move(A.x, A.y);
+    await p.mouse.move(A.x + 1, A.y);
+    await p.keyboard.down('Shift');
+    await p.mouse.down();
+    a = await st();
+    for (let i = 1; i <= 8; i++) await p.mouse.move(A.x + 1 + i * 12, A.y + i * 6);
+    await p.waitForTimeout(200);
+    await p.mouse.up();
+    await p.keyboard.up('Shift');
+    b = await st();
+    check('mouse: Shift and drag moves the globe without turning it', Math.abs(b.cx - a.cx - 96 / a.h) < 0.02 && Math.abs(b.cy - a.cy - 48 / a.h) < 0.02 && Math.abs(b.yaw - a.yaw) < 0.03, `moved ${((b.cx - a.cx) * a.h).toFixed(0)}, ${((b.cy - a.cy) * a.h).toFixed(0)} px, turned ${(b.yaw - a.yaw).toFixed(3)}`);
+
+    // Picking a country.
+    const picked = await pickCountry(p, frame);
+    check('mouse: clicking a country picks it', !!picked, picked?.[3]);
+    const want = factCard(atlas, atlas.byName.get(picked[0]));
+    const shown = await frame.evaluate(() => {
+      const f = document.querySelector('.gl-fact');
+      const r = f.getBoundingClientRect();
+      return { hidden: f.hidden, title: f.querySelector('h2').textContent, place: f.querySelector('.gl-fact-place').textContent, rows: [...f.querySelectorAll('dt')].map((t) => [t.textContent, t.nextElementSibling.textContent]), text: f.querySelector('.gl-fact-text').textContent, source: f.querySelector('.gl-fact-source').textContent, box: { l: r.left, t: r.top, r: r.right, b: r.bottom }, w: innerWidth, h: innerHeight };
+    });
+    check('mouse: a card opens that says what the facts module says, word for word', !shown.hidden && shown.title === want.title && shown.place === want.place && shown.text === want.text && shown.source === want.source && JSON.stringify(shown.rows) === JSON.stringify(want.stats.map((s) => [s.label, s.value])), JSON.stringify(shown.rows));
+    await waitFacing(frame, picked[0]);
+    b = await st();
+    const face = facing(...atlas.byName.get(picked[0]).centre);
+    const turn = ((((b.yaw - face.yaw + Math.PI) % (2 * Math.PI)) + 2 * Math.PI) % (2 * Math.PI)) - Math.PI;
+    check('mouse: and the globe has turned to face it', Math.abs(turn) < 0.01 && Math.abs(b.tilt - Math.max(-1.3, Math.min(1.3, face.tilt))) < 0.01, `yaw off by ${turn.toFixed(3)}`);
+    const inWindow = shown.box.l >= 0 && shown.box.t >= 0 && shown.box.r <= shown.w && shown.box.b <= shown.h;
+    const globeBox = { l: b.cx * b.h - (b.d / 2) * b.h, r: b.cx * b.h + (b.d / 2) * b.h };
+    check('mouse: the card is inside the window and beside the globe, not on its middle', inWindow && (shown.box.l >= globeBox.r - 8 || shown.box.r <= globeBox.l + 8), JSON.stringify(shown.box));
+    const ink = await frame.evaluate(() => { const c = document.querySelector('.gl-hud'); const g = c.getContext('2d').getImageData(0, 0, c.width, c.height).data; let n = 0; for (let i = 3; i < g.length; i += 4) if (g[i] > 60) n++; return n; });
+    check('mouse: the country is picked out on the globe, and the rest dimmed', ink > 20000, `${ink} marked pixels`);
+    await shot(p, 'mouse-selected');
+    await p.mouse.move(b.cx * b.h, b.cy * b.h);
+    await p.mouse.move(b.cx * b.h + 1, b.cy * b.h);
+    await p.waitForTimeout(150);
+    check('mouse: with the pointer over it, the country is the one named as hovered', (await st()).hover === want.title);
+
+    // Putting it away: the sea, the same country again, the close button.
+    let sea = null;
+    for (let lat = -60; lat <= 60 && !sea; lat += 10) for (let lon = -180; lon < 180 && !sea; lon += 10) {
+      if (atlas.at(lon, lat)) continue;
+      const at = await screenOf(frame, lon, lat);
+      if (at.depth > 0.7) sea = at;
+    }
+    await p.mouse.move(sea.x, sea.y);
+    await p.mouse.move(sea.x + 1, sea.y);
+    await p.mouse.click(sea.x + 1, sea.y);
+    check('mouse: clicking the sea puts the card away', await waitIn(frame, () => document.getElementById('app').dataset.country === '' && document.querySelector('.gl-fact').hidden));
+    const again = await pickCountry(p, frame);
+    const here = await screenOf(frame, ...atlas.byName.get(again[0]).centre);
+    await waitFacing(frame, again[0]);
+    const mid = await st();
+    await p.mouse.click(mid.cx * mid.h, mid.cy * mid.h);
+    check('mouse: clicking the same country again puts the card away', await waitIn(frame, () => document.getElementById('app').dataset.country === ''), `${here.depth.toFixed(2)}`);
+    await pickCountry(p, frame);
+    await frame.click('.gl-fact-close');
+    check('mouse: the close button on the card puts it away', await waitIn(frame, () => document.getElementById('app').dataset.country === ''));
+    await p.click('text=Hide globe');
+    check('mouse: Hide globe puts the globe away, and the button says Open globe again', (await globeIs(frame, ['hidden'])) && (await buttonSays('Open globe')));
+    await ctx.close();
+  }
+
+  // ---- a hidden globe costs nothing: no frames are drawn for it, and an open one is drawn every frame
+  {
+    const { ctx, p } = await open(`${HOST}/plain`);
+    await p.evaluate(testCode);
+    await p.waitForSelector('#hand-globe-frame');
+    const frame = await frameOf(p);
+    const renders = () => frame.evaluate(() => +document.getElementById('app').dataset.renders);
+    await waitIn(frame, () => performance.getEntriesByName('hg:gloss').length > 0);
+    await p.waitForTimeout(800);
+    const r1 = await renders();
+    await p.waitForTimeout(1500);
+    const r2 = await renders();
+    check('cost: a globe that has not been opened is not drawn at all (no frames in 1.5 s)', r2 === r1, `${r1} -> ${r2}`);
+    await p.click('text=Open globe');
+    await p.waitForTimeout(1000);
+    const r3 = await renders();
+    check('cost: an open globe is drawn every frame (a light travels round it)', r3 - r2 > 20, `${r3 - r2} frames in 1 s`);
+    await p.click('text=Hide globe');
+    await p.waitForTimeout(700);
+    const r4 = await renders();
+    await p.waitForTimeout(1200);
+    check('cost: and once it is put away, it stops being drawn again', (await renders()) === r4);
+    await ctx.close();
+  }
+
+  // ---- the camera view
+  {
+    const { ctx, p } = await open(`${HOST}/plain`);
+    await p.evaluate(testCode);
+    await p.waitForSelector('#hand-globe-frame');
+    const frame = await frameOf(p);
+    await waitIn(frame, () => document.getElementById('app')?.dataset.source === 'camera');
+    const enabled = () => p.waitForFunction(() => { const b = [...document.querySelectorAll('button')].find((x) => x.textContent === 'Camera view'); return !!b && !b.disabled; }, null, { timeout: 8000 }).then(() => true, () => false);
+    check('camera view: the Camera view button is ready once the camera is on', await enabled());
+    await p.click('text=Open globe');
+    await p.click('text=Camera view');
+    check('camera view: the camera fills the whole window', await waitIn(frame, () => { const r = document.querySelector('.gl-video').getBoundingClientRect(); return document.getElementById('app').dataset.view === 'camera' && Math.round(r.width) === innerWidth && Math.round(r.height) === innerHeight; }));
+    await p.waitForTimeout(500);
+    await shot(p, 'camera-view');
+    check('camera view: the globe is drawn over it', (await globePixels(frame)) > 5000);
+    await p.evaluate(() => { window.pageClicks = 0; document.addEventListener('click', () => window.pageClicks++); });
+    await p.mouse.move(100, 120);
+    await p.mouse.move(103, 120);
+    await p.mouse.click(103, 120);
+    check('camera view: the whole window belongs to it, so a click does not reach the page below', (await p.evaluate(() => window.pageClicks)) === 0);
+    check('camera view: and the button now says Hide camera', await p.waitForFunction(() => [...document.querySelectorAll('button')].some((b) => b.textContent === 'Hide camera'), null, { timeout: 5000 }).then(() => true, () => false));
+    await p.click('text=Hide camera');
+    check('camera view: pressing it again puts the page back, with the camera as a small self-view', await waitIn(frame, () => { const r = document.querySelector('.gl-video').getBoundingClientRect(); return document.getElementById('app').dataset.view !== 'camera' && r.width < 200; }));
+    await ctx.close();
+  }
+
+  // ---- a tap with one hand picks a country
+  {
+    const { ctx, p } = await open(`${HOST}/plain`);
+    await p.evaluate(testCode);
+    await p.waitForSelector('#hand-globe-frame');
+    const frame = await frameOf(p);
+    await waitIn(frame, () => document.getElementById('app')?.dataset.source === 'camera');
+    await p.click('text=Open globe');
+    await waitIn(frame, () => +document.getElementById('app').dataset.renders > 3);
+    const camAspect = await cameraAspectOf(frame);
+    const st = await frame.evaluate(() => ({ cx: +app.dataset.cx, cy: +app.dataset.cy, h: innerHeight, w: innerWidth }));
+    await p.mouse.move(st.cx * st.h, st.cy * st.h); // rests on the globe, which holds its slow turn still
+    await p.mouse.move(st.cx * st.h + 2, st.cy * st.h);
+    await p.waitForTimeout(150);
+    let best = null;
+    for (const c of CANDIDATES) {
+      const at = await screenOf(frame, c[1], c[2]);
+      if (!best || at.depth > best.at.depth) best = { c, at };
+    }
+    // The scripted hands are placed in the view the person sees (already mirrored), measured in the camera's own shape: a point
+    // of the window is the same fraction of the way across the camera's picture.
+    const view = { x: best.at.x / st.h, y: best.at.y / st.h };
+    const handX = view.x * (camAspect / (st.w / st.h)) - camAspect / 2;
+    const tap = [K(0, 'open', handX, view.y), K(0.5, 'pinch', handX, view.y), K(0.75, 'open', handX, view.y)];
+    await play(frame, camAspect, tap, [K(0, 'open', 0.7, 0.85)], 1.8);
+    check('hand tap: pinching and letting go over a country with one hand picks it', await waitIn(frame, (n) => document.getElementById('app').dataset.country === n, best.c[3], 4000), best.c[3]);
+    await ctx.close();
+  }
+
+  // ---- "reduce motion": the slow turn stops, and the card fades in place
+  {
+    const { ctx, p } = await open(`${HOST}/plain`, { reducedMotion: 'reduce' });
+    await p.evaluate(testCode);
+    await p.waitForSelector('#hand-globe-frame');
+    const frame = await frameOf(p);
+    await p.click('text=Open globe');
+    await waitIn(frame, () => +document.getElementById('app').dataset.renders > 3);
+    const y1 = await frame.evaluate(() => +document.getElementById('app').dataset.yaw);
+    await p.waitForTimeout(1200);
+    const y2 = await frame.evaluate(() => +document.getElementById('app').dataset.yaw);
+    check('reduce motion: the open globe does not turn on its own', Math.abs(y2 - y1) < 1e-9, `${(y2 - y1).toFixed(4)}`);
+    const picked = await pickCountry(p, frame);
+    await p.waitForTimeout(400);
+    const transform = await frame.evaluate(() => getComputedStyle(document.querySelector('.gl-fact')).transform);
+    check('reduce motion: the card fades in without sliding', !!picked && transform === 'none', transform);
+    await ctx.close();
+  }
+
+  // ---- a bookmark saved before the mouse was added: it loads this page too, and has to say what is wrong
+  {
+    const { bookmarkletCode: oldCode } = await import(new URL('./fixtures/bookmarklet-before-mouse.ts', import.meta.url).href);
+    const { ctx, p } = await open(`${HOST}/plain`);
+    await p.evaluate(oldCode(`${SITE}/overlay.html`));
+    await p.waitForSelector('#hand-globe-frame');
+    const frame = await frameOf(p);
+    check('old bookmark: the frame says plainly that the bookmark is from an older version, and where to get the new one', await waitIn(frame, (url) => { const e = document.querySelector('.gl-error'); return !!e && !e.hidden && /older version/.test(e.textContent) && e.textContent.includes(url); }, `${SITE}/overlay.html`, 8000), await frame.evaluate(() => document.querySelector('.gl-error')?.textContent ?? ''));
+    check('old bookmark: and the instructions card, which would send it to a button that is not there, is out of the way', await frame.evaluate(() => document.querySelector('.gl-card').dataset.show) === 'false');
+    await p.evaluate(() => { window.pageClicks = 0; document.addEventListener('click', () => window.pageClicks++); });
+    await p.mouse.click(640, 360);
+    check('old bookmark: it still leaves the page usable: clicks reach it', (await p.evaluate(() => window.pageClicks)) === 1);
+    await shot(p, 'old-bookmark');
+    await ctx.close();
+    const fresh = await open(`${HOST}/plain`);
+    await fresh.p.evaluate(testCode);
+    await fresh.p.waitForSelector('#hand-globe-frame');
+    const freshFrame = await frameOf(fresh.p);
+    await fresh.p.waitForTimeout(2500);
+    check('old bookmark: a current bookmark is never told it is old (the page answers)', await freshFrame.evaluate(() => !/older version/.test(document.querySelector('.gl-error').textContent)));
+    await fresh.ctx.close();
   }
 
   // ---- the test hook is inert in the real bookmark
@@ -303,7 +644,7 @@ try {
       return { card: r('.gl-card'), chip: r('.gl-chip'), video: r('.gl-video') };
     });
     const bar = await p.evaluate(() => {
-      const b = [...document.querySelectorAll('button')].filter((x) => /How to use|Close globe/.test(x.textContent)).map((x) => x.getBoundingClientRect());
+      const b = [...document.querySelectorAll('button')].filter((x) => /Open globe|Hide globe|Camera view|How to use|Close globe/.test(x.textContent)).map((x) => x.getBoundingClientRect());
       return { l: Math.min(...b.map((x) => x.left)), t: Math.min(...b.map((x) => x.top)), r: Math.max(...b.map((x) => x.right)), b: Math.max(...b.map((x) => x.bottom)) };
     });
     const hit = (a, c) => a.l < c.r && a.r > c.l && a.t < c.b && a.b > c.t;
