@@ -507,12 +507,13 @@ for (const [name, pose] of [['an open flat hand', 'open'], ['a fist', 'fist']] a
   const { DeckGestures, DECK_TUNING } = await import(src + 'meet/deck-gestures.ts');
   interface Card { ready: boolean; visible: boolean; center: { x: number; y: number }; size: number }
   /** Runs a script through a rig and the dashboard's gestures, doing to a card what they say, as main.ts does. */
-  const runDeck = (script: Script, seconds: number, card: Card): { card: Card; modes: string[]; events: string[]; trail: { t: number; card: Card }[] } => {
+  const runDeck = (script: Script, seconds: number, card: Card): { card: Card; modes: string[]; events: string[]; trail: { t: number; card: Card }[]; turns: number[] } => {
     const rig = new HandRig(ASPECT, ASPECT);
     const g = new DeckGestures();
     const modes: string[] = [];
     const evs: string[] = [];
     const trail: { t: number; card: Card }[] = [];
+    const turns: number[] = [];
     let nextResult = 0;
     for (let t = 0; t <= seconds + 1e-9; t += 1 / 60) {
       const ms = 1_000_000 + t * 1000;
@@ -531,11 +532,12 @@ for (const [name, pose] of [['an open flat hand', 'open'], ['a fist', 'fist']] a
       if (h.open) card = { ...card, visible: true, center: h.open.center, size: h.open.size };
       if (h.center) card = { ...card, center: h.center };
       if (h.size !== undefined) card = { ...card, size: h.size };
+      if (h.turn) turns.push(h.turn);
       if (modes[modes.length - 1] !== h.mode) modes.push(h.mode);
       evs.push(...h.events);
       trail.push({ t, card });
     }
-    return { card, modes, events: evs, trail };
+    return { card, modes, events: evs, trail, turns };
   };
   const hidden = (): Card => ({ ready: true, visible: false, center: { x: 0.5, y: 0.5 }, size: 0.5 });
   const shown = (x = MID, y = 0.5, size = 0.6): Card => ({ ready: true, visible: true, center: { x, y }, size });
@@ -577,17 +579,17 @@ for (const [name, pose] of [['an open flat hand', 'open'], ['a fist', 'fist']] a
     { t: 1.6, pose: 'size', at: L(x, y), gap: g1 },
     { t: 2.2, pose: 'size', at: L(x, y), gap: g1 },
   ];
-  const want = (size: number, g0: number, g1: number): number => Math.min(DECK_TUNING.sizeMax, Math.max(DECK_TUNING.sizeMin, size + (g1 - g0 - Math.sign(g1 - g0) * DECK_TUNING.gapDeadband) * DECK_TUNING.sizePerGap));
+  const want = (size: number, g0: number, g1: number): number => Math.min(DECK_TUNING.sizeMax, Math.max(DECK_TUNING.sizeMin, size + (g1 - g0 - Math.sign(g1 - g0) * DECK_TUNING.gapBacklash) * DECK_TUNING.sizePerGap));
   const grow = runDeck({ left: sizeKeys(0.2, 0.7), right: [] }, 2.4, shown(0.5, 0.45, 0.5));
   check('dashboard hands: thumb and index spread apart (other fingers curled) makes the card bigger', grow.events.includes('resize') && Math.abs(grow.card.size - want(0.5, 0.2, 0.7)) < 0.02, `${grow.modes.join('>')} ${grow.card.size.toFixed(3)} (want ${want(0.5, 0.2, 0.7).toFixed(3)})`);
   const shrink = runDeck({ left: sizeKeys(0.8, 0.15), right: [] }, 2.4, shown(0.5, 0.45, 0.7));
   check('dashboard hands: brought together makes it smaller', Math.abs(shrink.card.size - want(0.7, 0.8, 0.15)) < 0.02, `${shrink.card.size.toFixed(3)} (want ${want(0.7, 0.8, 0.15).toFixed(3)})`);
   const closed = runDeck({ left: [{ t: 0, pose: 'size', at: L(1.2), gap: 0.5 }, { t: 0.6, pose: 'size', at: L(1.2), gap: 0.5 }, { t: 1.2, pose: 'size', at: L(1.2), gap: 0.08 }, { t: 1.3, pose: 'pinch-curled', at: L(1.2) }, { t: 2.0, pose: 'pinch-curled', at: L(1.2) }], right: [] }, 2.2, shown(0.5, 0.45, 0.6));
-  check('dashboard hands: closing all the way to a pinch (fingers curled) still counts, and makes it smaller, not something else', closed.card.size < 0.4 && !closed.modes.includes('move'), `${closed.modes.join('>')} ${closed.card.size.toFixed(2)}`);
+  check('dashboard hands: closing all the way to a pinch (fingers curled) still counts, and makes it smaller, not something else', Math.abs(closed.card.size - want(0.6, 0.5, 0.01)) < 0.02 && !closed.modes.includes('move'), `${closed.modes.join('>')} ${closed.card.size.toFixed(3)} (want about ${want(0.6, 0.5, 0.01).toFixed(3)})`);
   check('dashboard hands: resizing does not move it', grow.card.center.x === 0.5 && grow.card.center.y === 0.45 && shrink.card.center.x === 0.5);
   const big = runDeck({ left: sizeKeys(0.1, 1.4), right: [] }, 2.4, shown(0.5, 0.45, 0.8));
   check('dashboard hands: it never grows past the largest size', big.card.size === DECK_TUNING.sizeMax, big.card.size.toFixed(3));
-  const steady = runDeck({ left: sizeKeys(0.45, 0.47), right: [] }, 2.4, shown(0.5, 0.45, 0.55));
+  const steady = runDeck({ left: sizeKeys(0.45, 0.52), right: [] }, 2.4, shown(0.5, 0.45, 0.55));
   check('dashboard hands: a tiny change of gap (jitter) does not resize it', steady.card.size === 0.55, steady.card.size.toFixed(3));
   const startJump = runDeck({ left: sizeKeys(0.9, 0.9), right: [] }, 2.4, shown(0.5, 0.45, 0.4));
   check('dashboard hands: making the shape with the fingers already wide apart does not resize it by itself (only changing the gap does)', startJump.card.size === 0.4, startJump.card.size.toFixed(3));
@@ -607,6 +609,40 @@ for (const [name, pose] of [['an open flat hand', 'open'], ['a fist', 'fist']] a
   const moveThenSize = runDeck({ left: [{ t: 0, pose: 'two', at: L(0.6, 0.6) }, { t: 0.5, pose: 'two', at: L(0.6, 0.6) }, { t: 1.2, pose: 'two', at: L(0.8, 0.6) }, { t: 1.3, pose: 'size', at: L(0.8, 0.6), gap: 0.2 }, { t: 1.9, pose: 'size', at: L(0.8, 0.6), gap: 0.2 }, { t: 2.6, pose: 'size', at: L(0.8, 0.6), gap: 0.6 }, { t: 3.0, pose: 'size', at: L(0.8, 0.6), gap: 0.6 }], right: [] }, 3.2, shown(0.7, 0.5, 0.5));
   check('dashboard hands: two fingers move it, then the same hand curling into the shape resizes it, one after the other', Math.abs(moveThenSize.card.center.x - 0.9) < 0.05 && moveThenSize.card.size > 0.6 && moveThenSize.modes.join('>').includes('move>') && moveThenSize.modes.includes('resize'), `${moveThenSize.modes.join('>')} at ${moveThenSize.card.center.x.toFixed(2)}, size ${moveThenSize.card.size.toFixed(2)}`);
   check('dashboard hands: the two-finger move and the one-hand resize never happen together', !grow.modes.includes('move') && !move.modes.includes('resize'));
+
+  // the slack: relaxing the fingers a little after making it big does not undo it; closing them on purpose does
+  const sk = (pts: [number, number][]): Key[] => pts.map(([t, gap]) => ({ t, pose: 'size' as Pose, at: L(1.2), gap }));
+  const relax = runDeck({ left: sk([[0, 0.2], [0.6, 0.2], [1.6, 1.3], [2.0, 1.3], [2.4, 1.12], [3.0, 1.12]]), right: [] }, 3.2, shown(0.5, 0.45, 0.6));
+  check('dashboard resize: made as big as it goes (fingers spread past the end), then the fingers relax a little: it stays as big', relax.card.size === DECK_TUNING.sizeMax, `${relax.card.size.toFixed(3)}`);
+  const relaxMid = runDeck({ left: sk([[0, 0.2], [0.6, 0.2], [1.4, 0.7], [1.8, 0.7], [2.2, 0.55], [2.8, 0.55]]), right: [] }, 3.0, shown(0.5, 0.45, 0.5));
+  const peakMid = want(0.5, 0.2, 0.7);
+  check('dashboard resize: and part way, a small closing back (0.15 palm) leaves the size where it got to', Math.abs(relaxMid.card.size - peakMid) < 0.005, `${relaxMid.card.size.toFixed(3)} (peak ${peakMid.toFixed(3)})`);
+  const back = runDeck({ left: sk([[0, 0.2], [0.6, 0.2], [1.6, 1.3], [2.0, 1.3], [3.0, 0.9], [3.4, 0.9]]), right: [] }, 3.6, shown(0.5, 0.45, 0.6));
+  const wantBack = DECK_TUNING.sizeMax - (0.4 - 2 * DECK_TUNING.gapBacklash) * DECK_TUNING.sizePerGap;
+  check('dashboard resize: from the largest size, closing the fingers on purpose (0.4 palm) shrinks it at once, with no hidden slack from spreading past the end', Math.abs(back.card.size - wantBack) < 0.01, `${back.card.size.toFixed(3)} (want ${wantBack.toFixed(3)})`);
+
+  // swiping a flat open hand sideways changes the sheet: to the person's left is the next one, to the right the previous one
+  const swipe = (x0: number, x1: number, dur: number, pose: Pose = 'open', t0 = 0.4): Key[] => [{ t: 0, pose, at: L(x0, 0.5) }, { t: t0, pose, at: L(x0, 0.5) }, { t: t0 + dur, pose, at: L(x1, 0.5) }, { t: t0 + dur + 0.6, pose, at: L(x1, 0.5) }];
+  const left = runDeck({ left: swipe(1.3, 0.8, 0.3), right: [] }, 1.6, shown());
+  check('dashboard swipe: a quick swipe of an open hand to the left goes to the next sheet, once', JSON.stringify(left.turns) === '[1]', JSON.stringify(left.turns));
+  const right = runDeck({ left: swipe(0.6, 1.1, 0.3), right: [] }, 1.6, shown());
+  check('dashboard swipe: and to the right, the previous sheet', JSON.stringify(right.turns) === '[-1]', JSON.stringify(right.turns));
+  check('dashboard swipe: it does not move or resize the card', left.card.center.x === MID && left.card.size === 0.6);
+  const slow = runDeck({ left: swipe(1.3, 0.8, 1.6), right: [] }, 2.8, shown());
+  check('dashboard swipe: an open hand drifting slowly sideways (as when talking) does not change the sheet', slow.turns.length === 0, JSON.stringify(slow.turns));
+  const shortFlick = runDeck({ left: swipe(1.3, 1.18, 0.08), right: [] }, 1.4, shown());
+  check('dashboard swipe: a short flick that does not travel far does not either', shortFlick.turns.length === 0, JSON.stringify(shortFlick.turns));
+  const fist = runDeck({ left: swipe(1.3, 0.8, 0.3, 'fist'), right: [] }, 1.6, shown());
+  const twoSw = runDeck({ left: swipe(1.3, 0.8, 0.3, 'two'), right: [] }, 1.6, shown(0.7, 0.5));
+  check('dashboard swipe: a fist swiped does nothing, and two fingers swiped move the card instead (no sheet change)', fist.turns.length === 0 && twoSw.turns.length === 0 && twoSw.card.center.x < 0.5, `fist ${JSON.stringify(fist.turns)}, two ${JSON.stringify(twoSw.turns)} at ${twoSw.card.center.x.toFixed(2)}`);
+  const hiddenSw = runDeck({ left: swipe(1.3, 0.8, 0.3), right: [] }, 1.6, { ...shown(), visible: false });
+  check('dashboard swipe: with the dashboard hidden, a swipe does nothing', hiddenSw.turns.length === 0);
+  const andBack = runDeck({ left: [{ t: 0, pose: 'open', at: L(1.3) }, { t: 0.4, pose: 'open', at: L(1.3) }, { t: 0.7, pose: 'open', at: L(0.8) }, { t: 0.9, pose: 'open', at: L(0.8) }, { t: 1.4, pose: 'open', at: L(1.3) }, { t: 2.0, pose: 'open', at: L(1.3) }], right: [] }, 2.2, shown());
+  check('dashboard swipe: the hand coming back afterwards (slower) does not swipe back to the previous sheet', JSON.stringify(andBack.turns) === '[1]', JSON.stringify(andBack.turns));
+  const twice = runDeck({ left: [{ t: 0, pose: 'open', at: L(1.3) }, { t: 0.4, pose: 'open', at: L(1.3) }, { t: 0.7, pose: 'open', at: L(0.8) }, { t: 0.8, pose: 'fist', at: L(0.8) }, { t: 1.2, pose: 'fist', at: L(1.3) }, { t: 1.5, pose: 'open', at: L(1.3) }, { t: 1.8, pose: 'open', at: L(0.8) }, { t: 2.4, pose: 'open', at: L(0.8) }], right: [] }, 2.6, shown());
+  check('dashboard swipe: two swipes the same way, with the hand brought back closed in between, go two sheets on', JSON.stringify(twice.turns) === '[1,1]', JSON.stringify(twice.turns));
+  const otherHand = runDeck({ left: [], right: swipe(1.0, 0.5, 0.3) }, 1.6, shown());
+  check('dashboard swipe: either hand can swipe', JSON.stringify(otherHand.turns) === '[1]', JSON.stringify(otherHand.turns));
 }
 
 console.log(failed ? `\n${failed} FAILED` : '\nall passed');

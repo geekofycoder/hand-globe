@@ -80,6 +80,8 @@ export interface HandIn {
   gap?: number;
   /** Middle, ring and little fingers curled with the index finger free, right now (see pose.ts isFolded). */
   folded?: boolean;
+  /** A flat open hand, right now (see pose.ts isOpenHand): the Meet dashboard's swipe. */
+  open?: boolean;
 }
 
 export interface GestureFrame {

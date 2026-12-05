@@ -7,11 +7,14 @@
 //   card showing:  two fingers (index and middle) up on one hand, the other hand not pinching -> move: the card follows that
 //                  hand, as far as the hand goes
 //                  one hand with the middle, ring and little fingers curled -> resize: spreading the thumb and index finger
-//                  apart makes it bigger, bringing them together smaller; it stays where it is
+//                  apart makes it bigger, bringing them together smaller; it stays where it is. Small changes back the
+//                  other way are ignored (slack), so relaxing the fingers at the end does not undo it.
+//                  a flat open hand swiped quickly sideways -> another sheet: to the person's left is the next sheet, to the
+//                  right the previous one (as on a phone). The hand coming back after a swipe does not count.
 //                  anything else -> it stays as it was left
 //
-// Changing sheet is the panel's job for now (‹ ›). Positions are the gestures' own: picture heights, x mirrored like the
-// person's own preview, so the card sits between the hands in what the person sees.
+// Positions are the gestures' own: picture heights, x mirrored like the person's own preview, so the card sits between the
+// hands in what the person sees, and "left" is the person's left as they see themselves.
 
 import type { Vec2 } from '../common/geometry.ts';
 import { clamp } from '../common/geometry.ts';
@@ -26,9 +29,24 @@ export const DECK_TUNING = {
   /** The card moves this far for each unit the two-finger hand moves. */
   moveGain: 1,
   /** Resizing: the card's height changes by this share of the picture for each palm length the thumb and index move apart. */
-  sizePerGap: 0.6,
-  /** A change of gap smaller than this (palm lengths) is the tracker's jitter, not a resize. */
-  gapDeadband: 0.04,
+  sizePerGap: 0.5,
+  /**
+   * Slack in the resize, in palm lengths: the gap has to move this far before the size follows, and after a change one way it
+   * has to come back twice this far before the size goes the other way. It takes up the tracker's jitter and the small closing
+   * of the fingers when a person relaxes after making it big.
+   */
+  gapBacklash: 0.1,
+  /** Swiping: the open hand must move sideways at least this fast (picture heights per second) for the stroke to count... */
+  swipeSpeed: 0.9,
+  /** ...reach at least this speed at some point in the stroke... */
+  swipePeak: 1.3,
+  /** ...and travel at least this far (picture heights) in one direction. */
+  swipeTravel: 0.22,
+  /** After a swipe, no other for this long (seconds). */
+  swipeCooldownS: 0.8,
+  /** For this long after a swipe, one the other way must be at least this share as fast, so the hand coming back does not count. */
+  swipeReverseS: 1.4,
+  swipeReverseShare: 0.85,
   /** The resize shape has to hold this long to count, and may flicker this long without ending (seconds). */
   foldDwellS: 0.2,
   foldGraceS: 0.25,
@@ -56,7 +74,16 @@ export interface DeckHands {
   size?: number;
   /** The hand that is moving or resizing the card. */
   hand?: 'a' | 'b';
+  /** Go to another sheet: 1 the next one, -1 the previous one. */
+  turn?: 1 | -1;
   events: string[];
+}
+
+interface Stroke {
+  sign: number;
+  startX: number;
+  peak: number;
+  fired: boolean;
 }
 
 type SideKey = 'a' | 'b';
@@ -74,8 +101,14 @@ export class DeckGestures {
   private gapS = { a: 0, b: 0 };
   /** Moving: which hand, where it was when it took hold, and where the card was then. */
   private grab: { hand: SideKey; from: Vec2; center: Vec2 } | null = null;
-  /** Resizing: which hand, its gap when it took hold, and the card's size then. */
-  private squeeze: { hand: SideKey; gap: number; size: number } | null = null;
+  /**
+   * Resizing: which hand; `eff` is the gap with the slack taken out (it follows the hand only once the hand has moved more than
+   * the slack); the size is `size` when `eff` is at `base`.
+   */
+  private squeeze: { hand: SideKey; eff: number; base: number; size: number } | null = null;
+  /** A sideways stroke of an open hand in progress, per hand, and the last swipe that changed the sheet. */
+  private stroke: { a: Stroke | null; b: Stroke | null } = { a: null, b: null };
+  private lastSwipe: { t: number; sign: number; peak: number } | null = null;
 
   reset(): void {
     this.mode = 'idle';
@@ -86,6 +119,28 @@ export class DeckGestures {
     this.foldGap = { a: 0, b: 0 };
     this.grab = null;
     this.squeeze = null;
+    this.stroke = { a: null, b: null };
+  }
+
+  /** Follows a sideways stroke of one hand; says when it is a swipe: the way the hand went, 1 to the right, -1 to the left. */
+  private swipeOf(side: SideKey, h: GestureFrame['a'], t: number): number {
+    if (!h.tracked || !h.open || Math.abs(h.vx) < DECK_TUNING.swipeSpeed) {
+      this.stroke[side] = null;
+      return 0;
+    }
+    const sign = h.vx > 0 ? 1 : -1;
+    let st = this.stroke[side];
+    if (!st || st.sign !== sign) st = this.stroke[side] = { sign, startX: h.pos.x, peak: 0, fired: false };
+    st.peak = Math.max(st.peak, Math.abs(h.vx));
+    if (st.fired) return 0;
+    const travel = (h.pos.x - st.startX) * sign;
+    if (travel < DECK_TUNING.swipeTravel || st.peak < DECK_TUNING.swipePeak) return 0;
+    const last = this.lastSwipe;
+    if (last && t - last.t < DECK_TUNING.swipeCooldownS * 1000) return 0;
+    if (last && sign !== last.sign && t - last.t < DECK_TUNING.swipeReverseS * 1000 && st.peak < DECK_TUNING.swipeReverseShare * last.peak) return 0;
+    st.fired = true;
+    this.lastSwipe = { t, sign, peak: st.peak };
+    return sign;
   }
 
   private twoOk(side: SideKey): boolean {
@@ -141,6 +196,7 @@ export class DeckGestures {
 
     // ---- the card is hidden: the opening gesture, as for the globe
     if (!card.visible) {
+      this.stroke = { a: null, b: null };
       if (this.mode !== 'idle' && this.mode !== 'armed') {
         // it was put away (from the panel): start again
         this.grab = null;
@@ -176,8 +232,12 @@ export class DeckGestures {
       this.mode = 'still';
       this.grab = null;
       this.squeeze = null;
+      this.stroke = { a: null, b: null };
       return { mode: this.mode, events };
     }
+    // strokes are followed on every frame, so a swipe is measured from where it began
+    const swipeA = this.swipeOf('a', f.a, f.t);
+    const swipeB = this.swipeOf('b', f.b, f.t);
     const mover: SideKey | null = this.twoOk('a') && !f.b.pinched ? 'a' : this.twoOk('b') && !f.a.pinched ? 'b' : null;
     // the resize hand: one hand only in the folded shape (with both folded, it is not clear which one means it)
     const foldA = this.foldOk('a');
@@ -211,16 +271,41 @@ export class DeckGestures {
 
     if (next === 'resize' && sizer && f[sizer].tracked) {
       if (this.mode !== 'resize' || !this.squeeze || this.squeeze.hand !== sizer) {
-        this.squeeze = { hand: sizer, gap: this.gapS[sizer], size: card.size };
+        this.squeeze = { hand: sizer, eff: this.gapS[sizer], base: this.gapS[sizer], size: card.size };
         events.push('resize');
       }
       this.mode = 'resize';
       this.grab = null;
       if (!f[sizer].folded) return { mode: this.mode, hand: sizer, events }; // a flicker: hold, keep the grip (as for the move)
-      const change = this.gapS[sizer] - this.squeeze.gap;
-      if (Math.abs(change) < DECK_TUNING.gapDeadband) return { mode: this.mode, hand: sizer, events };
-      const size = clamp(this.squeeze.size + (change - Math.sign(change) * DECK_TUNING.gapDeadband) * DECK_TUNING.sizePerGap, DECK_TUNING.sizeMin, DECK_TUNING.sizeMax);
+      const q = this.squeeze;
+      const g = this.gapS[sizer];
+      const B = DECK_TUNING.gapBacklash;
+      // the slack: `eff` stays put while the gap moves within B of it, and is dragged along once it goes further
+      if (g > q.eff + B) q.eff = g - B;
+      else if (g < q.eff - B) q.eff = g + B;
+      let size = q.size + (q.eff - q.base) * DECK_TUNING.sizePerGap;
+      // at the largest or smallest size, spreading or closing further builds up nothing: coming back starts to act at once (after the slack)
+      if (size > DECK_TUNING.sizeMax) {
+        q.base = q.eff - (DECK_TUNING.sizeMax - q.size) / DECK_TUNING.sizePerGap;
+        size = DECK_TUNING.sizeMax;
+      } else if (size < DECK_TUNING.sizeMin) {
+        q.base = q.eff - (DECK_TUNING.sizeMin - q.size) / DECK_TUNING.sizePerGap;
+        size = DECK_TUNING.sizeMin;
+      }
+      if (Math.abs(size - card.size) < 1e-4) return { mode: this.mode, hand: sizer, events };
       return { mode: this.mode, size, hand: sizer, events };
+    }
+
+    // nothing is being moved or resized: a swipe changes the sheet. To the person's left (x falling, as they see themselves) is the
+    // next sheet, as when swiping a phone.
+    const swipe = swipeA || swipeB;
+    if (swipe) {
+      if (this.mode === 'move' || this.mode === 'resize') events.push('still');
+      this.mode = 'still';
+      this.grab = null;
+      this.squeeze = null;
+      events.push(swipe < 0 ? 'next' : 'previous');
+      return { mode: this.mode, turn: swipe < 0 ? 1 : -1, events };
     }
 
     if (this.mode === 'move' || this.mode === 'resize') events.push('still');

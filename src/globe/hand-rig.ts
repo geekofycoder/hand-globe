@@ -11,7 +11,7 @@ import { palmLength, pinchRatio } from '../common/hand-math.ts';
 import { Identity } from '../common/identity.ts';
 import type { Side, Sides } from '../common/identity.ts';
 import type { GestureFrame, HandIn } from './gestures.ts';
-import { isFolded, isTwoFingers, reach } from './pose.ts';
+import { isFolded, isOpenHand, isTwoFingers, reach } from './pose.ts';
 
 /** Fingertip readings older than this are dropped, and the speed is worked out from those in the last `SPEED_WINDOW_MS`. */
 const KEEP_MS = 400;
@@ -25,6 +25,7 @@ interface Side1 {
   held: boolean;
   two: boolean;
   folded: boolean;
+  open: boolean;
   gap: number;
   pos: Vec2;
   vx: number;
@@ -42,6 +43,7 @@ function fresh(): Side1 {
     held: false,
     two: false,
     folded: false,
+    open: false,
     gap: 0,
     pos: { x: 0, y: 0 },
     vx: 0,
@@ -114,6 +116,7 @@ export class HandRig {
       const r = reach(lm, this.cameraAspect);
       s.two = isTwoFingers(r, ratio);
       s.folded = isFolded(r);
+      s.open = isOpenHand(r, ratio);
       s.gap = Number.isFinite(ratio) ? ratio : 0;
       s.tracked = true;
       // Raw fingertip readings, not the filtered ones: the filter lags, and that shrinks the speed of a swipe.
@@ -124,6 +127,7 @@ export class HandRig {
       s.tracked = false;
       s.two = false;
       s.folded = false;
+      s.open = false;
       s.vx = 0;
     }
     s.held = s.grip.update(tMs, s.tracked, s.pinched);
@@ -146,6 +150,7 @@ export class HandRig {
         s.tracked = false;
         s.two = false;
         s.folded = false;
+        s.open = false;
         s.vx = 0;
         s.held = s.grip.update(tMs, false, s.pinched);
       }
@@ -154,7 +159,7 @@ export class HandRig {
 
   private hand(side: Side): HandIn {
     const s = this.state[side];
-    return { tracked: s.tracked, held: s.held, pinched: s.tracked && s.pinched, two: s.two, pos: s.pos, vx: s.vx, palm: s.palm, gap: s.gap, folded: s.tracked && s.folded };
+    return { tracked: s.tracked, held: s.held, pinched: s.tracked && s.pinched, two: s.two, pos: s.pos, vx: s.vx, palm: s.palm, gap: s.gap, folded: s.tracked && s.folded, open: s.tracked && s.open };
   }
 
   frame(tMs: number): GestureFrame {

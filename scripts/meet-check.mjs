@@ -22,6 +22,7 @@ const SHOTS = process.env.SHOTS;
 if (SHOTS) mkdirSync(SHOTS, { recursive: true });
 const { bookmarkletCode } = await import(new URL('../src/bookmarklet.ts', import.meta.url).href);
 const { poseHand } = await import(new URL('../src/globe/synthetic.ts', import.meta.url).href);
+const { DECK_TUNING } = await import(new URL('../src/meet/deck-gestures.ts', import.meta.url).href);
 const { buildAtlas } = await import(new URL('../src/globe/geo.ts', import.meta.url).href);
 const atlas = buildAtlas(JSON.parse(readFileSync(new URL('../node_modules/world-atlas/countries-50m.json', import.meta.url), 'utf8')));
 
@@ -400,7 +401,7 @@ try {
   await p.waitForTimeout(600);
   dh = await dbg();
   const after3 = mid(dh.card);
-  const wantSize = Math.min(0.96, size0 + (0.5 - 0.04) * 0.6);
+  const wantSize = Math.min(DECK_TUNING.sizeMax, size0 + (0.5 - DECK_TUNING.gapBacklash) * DECK_TUNING.sizePerGap);
   check('dashboard hands: one hand with the other fingers curled, thumb and index spread from 0.2 to 0.7 palm lengths apart, makes it bigger by that much', Math.abs(dh.size - wantSize) < 0.03, `size ${size0.toFixed(2)} -> ${dh.size.toFixed(2)} (want ${wantSize.toFixed(2)})`);
   const atEdgeX = dh.card.x <= 0.05 * frameH || dh.card.x + dh.card.w >= inCard.w - 0.05 * frameH;
   const atEdgeY = dh.card.y <= 0.05 * frameH || dh.card.y + dh.card.h >= frameH - 0.05 * frameH;
@@ -410,7 +411,22 @@ try {
   await play([K(0, 'open', SX, 0.55), K(0.5, 'open', SX, 0.55)], [], 0.6);
   await p.waitForTimeout(600);
   dh = await dbg();
-  check('dashboard hands: and bringing thumb and index together makes it smaller', Math.abs(dh.size - Math.max(0.3, size1 - (0.5 - 0.04) * 0.6)) < 0.03, `size ${size1.toFixed(2)} -> ${dh.size.toFixed(2)}`);
+  check('dashboard hands: and bringing thumb and index together makes it smaller', Math.abs(dh.size - Math.max(DECK_TUNING.sizeMin, size1 - (0.5 - DECK_TUNING.gapBacklash) * DECK_TUNING.sizePerGap)) < 0.03, `size ${size1.toFixed(2)} -> ${dh.size.toFixed(2)}`);
+
+  // swiping a flat open hand: to the person's left is the next sheet, to the right the previous one
+  const i0 = (await dbg()).index;
+  const names = (await dbg()).slides;
+  const SW = M + 0.3;
+  await play([K(0, 'open', SW, 0.5), K(0.4, 'open', SW, 0.5), K(0.65, 'open', SW - 0.5, 0.5), K(1.2, 'open', SW - 0.5, 0.5)], [], 1.3);
+  const afterLeft = await dbg();
+  const statusLeft = await p.evaluate(() => document.getElementById('hand-globe-panel').shadowRoot.querySelector('.status-text').textContent);
+  check('dashboard swipe: a quick swipe of an open hand to the left (as the person sees themselves) goes to the next sheet, and the panel says so', afterLeft.index === (i0 + 1) % names.length && statusLeft === `Next sheet: ${names[(i0 + 1) % names.length]}`, `index ${i0} -> ${afterLeft.index}, status "${statusLeft}"`);
+  await p.waitForTimeout(1700); // past the pause after a swipe
+  await play([K(0, 'open', SW - 0.5, 0.5), K(0.4, 'open', SW - 0.5, 0.5), K(0.65, 'open', SW, 0.5), K(1.2, 'open', SW, 0.5)], [], 1.3);
+  check('dashboard swipe: and a swipe to the right goes back to the previous sheet', (await dbg()).index === i0, `index ${(await dbg()).index}`);
+  await p.waitForTimeout(400);
+  await play([K(0, 'open', SW, 0.5), K(1.6, 'open', SW - 0.5, 0.5), K(2.0, 'open', SW - 0.5, 0.5)], [], 2.1);
+  check('dashboard swipe: an open hand drifting slowly sideways does not change the sheet', (await dbg()).index === i0);
   // the globe's own opening gesture, made while the dashboard is showing: it must not open the globe over the dashboard
   await play(OL.map((k) => ({ ...k, x: k.x + 0.35 })), OR.map((k) => ({ ...k, x: k.x + 0.35 })), 3.4);
   await p.waitForTimeout(600);

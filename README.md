@@ -80,15 +80,18 @@ The panel has two tabs, **Globe** and **Dashboard**. The Dashboard tab shows an 
      let go.
    - **Resize it:** with one hand, curl the middle, ring and little fingers, then spread the thumb and index finger apart (bigger)
      or bring them together (smaller). It stays where it is. An open hand, a fist, or a pinch with the other fingers out does not
-     resize it, and neither do both hands at once.
+     resize it, and neither do both hands at once. Small changes back the other way are ignored, so relaxing the fingers after
+     making it big does not shrink it; to shrink it, close the fingers clearly.
+   - **Change sheet:** swipe a flat open hand quickly to your left (as you see yourself) for the next sheet, to your right for the
+     previous one. A slow movement, a short flick, or the hand coming back after a swipe does not count, and there is a short
+     pause after each swipe. The panel says "Next sheet: …" or "Previous sheet: …".
    - **The globe stays out of it:** while the dashboard is showing, or the Dashboard tab is open, the hands go only to the
      dashboard, so they cannot open, move or pick on the globe.
-3. **‹ ›** (or the arrow keys, with the panel focused) change sheet.
+3. **‹ ›** (or the arrow keys, with the panel focused) change sheet, as does a swipe (above).
 4. A whole sheet is small in a video, so zoom in. A button for each chart (named by the heading above it on the sheet) fills the card
    with that chart and its heading; the small picture of the sheet has a box round what is in the video, which you drag, and you scroll
    on it to zoom; **Whole sheet** goes back. **Size** and **Left / Centre / Right** place the card (left and right as you see yourself). With the mouse, drag the card on the
-   **What others see** preview to put it anywhere, and scroll on it to resize it. Changing sheet is done in the panel; changing
-   sheet with the hands is planned for a later version.
+   **What others see** preview to put it anywhere, and scroll on it to resize it. Sheets can be changed with the panel or a swipe.
 5. **What others see** shows your video as the call sees it, the right way round. It is shown only while something is in the video,
    and folds away.
 
@@ -241,7 +244,8 @@ chart, the zoom slider, dragging and scrolling on the thumbnail, size and place,
 over it, a wrong file refused while the open slides stay, a file chosen with the file box and one dropped on the panel, the time it adds
 to a frame, and hiding it. With scripted hands: the Dashboard tab takes the hands from the globe; the opening gesture opens the card
 between the hands (at the mirrored place in the sent video); two fingers move it as far as the hand moves; both hands pinched do nothing to
-it; one hand with the other fingers curled resizes it by the thumb-to-index gap, in place, both ways; the globe's opening gesture made over the showing dashboard does not open the globe; and dragging and scrolling on the
+it; one hand with the other fingers curled resizes it by the thumb-to-index gap, in place, both ways; an open-hand
+swipe to the left and to the right changes to the next and the previous sheet, and a slow drift does not; the globe's opening gesture made over the showing dashboard does not open the globe; and dragging and scrolling on the
 preview move and resize it. `scripts/check-gestures.mts` checks the same gestures offline at camera rates, including letting go when
 the two fingers come down while the hand is still moving. Checks were run against deliberately broken builds (the hands not kept from the globe, and left and right
 swapped) and failed as they should.

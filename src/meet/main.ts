@@ -59,6 +59,9 @@ const OPEN_DIAMETER = 0.5;
   let deckRig = new HandRig(aspect, aspect);
   const deckHands = new DeckGestures();
   let deckHandMode: DeckHands['mode'] = 'off';
+  /** What the last swipe did, said in the panel's status for a moment. */
+  let turnText = '';
+  let turnUntil = 0;
   const machine = new GestureMachine(aspect);
   machine.setIdleSpin(reduce ? 0 : IDLE_SPIN);
   const taps = new TapDetector();
@@ -127,6 +130,15 @@ const OPEN_DIAMETER = 0.5;
     }
     if (h.center) deck.moveTo(h.center, false);
     if (h.size !== undefined) deck.setSize(h.size, false);
+    if (h.turn) {
+      if (h.turn > 0) deck.next();
+      else deck.prev();
+      const d = deck.info();
+      turnText = `${h.turn > 0 ? 'Next' : 'Previous'} sheet: ${d.slides[d.index]?.name ?? ''}`;
+      turnUntil = performance.now() + 1500;
+      refresh();
+      window.setTimeout(refresh, 1600);
+    }
   }
 
   function tick(now: number): void {
@@ -344,7 +356,7 @@ const OPEN_DIAMETER = 0.5;
       stateName = 'busy';
       status = 'Loading the hand model…';
     } else if (deck.visible) {
-      status = deckHandMode === 'move' ? 'Moving the dashboard' : deckHandMode === 'resize' ? 'Resizing the dashboard' : 'Dashboard is on';
+      status = performance.now() < turnUntil ? turnText : deckHandMode === 'move' ? 'Moving the dashboard' : deckHandMode === 'resize' ? 'Resizing the dashboard' : 'Dashboard is on';
     } else if (deckHandMode === 'armed') {
       status = 'Pull your hands apart to open it';
     } else if (state.visible) {

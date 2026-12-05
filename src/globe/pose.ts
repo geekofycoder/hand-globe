@@ -49,6 +49,12 @@ export function isFolded(r: Reach): boolean {
   return r.middle <= POSE_TUNING.curled && r.ring <= POSE_TUNING.curled && r.pinky <= POSE_TUNING.curled && r.index >= POSE_TUNING.indexNotFist;
 }
 
+/** All four fingers straight and not pinching: a flat open hand, the shape that swipes the Meet dashboard to another sheet. */
+export function isOpenHand(r: Reach, pinchRatio: number): boolean {
+  const straight = POSE_TUNING.extended - 0.1;
+  return r.index >= straight && r.middle >= straight && r.ring >= straight && r.pinky >= straight && pinchRatio > POSE_TUNING.pinchAbove;
+}
+
 /** Index and middle fingers straight, ring and pinky curled, and not pinching: the pose that spins the globe. */
 export function isTwoFingers(r: Reach, pinchRatio: number): boolean {
   return (
