@@ -82,7 +82,7 @@ export function renderInstructions(root: HTMLElement): void {
         <ol>
           <li>Open the Dashboard tab and drop an .xlsx file on the panel (or choose one, or press Try the sample). Each visible sheet becomes a slide. The file is read in your browser and is not uploaded.</li>
           <li>Press Show dashboard in my video, or open it with your hands: pinch with both hands, bring them together, and pull them apart. Use ‹ and › (or the arrow keys) to change sheet.</li>
-          <li>Move it by holding up two fingers on one hand and moving the hand; lower the fingers to let go. Resize it by pinching with both hands and spreading them or bringing them together. While the dashboard is showing, or its tab is open, your hands do not reach the globe.</li>
+          <li>Move it by holding up two fingers on one hand and moving the hand; lower the fingers to let go. Resize it with one hand: curl your middle, ring and little fingers, then spread your thumb and index finger apart to make it bigger, or bring them together to make it smaller. While the dashboard is showing, or its tab is open, your hands do not reach the globe.</li>
           <li>A whole sheet is small on video, so zoom in: press a chart's name to fill the card with that chart, drag the box on the small picture of the sheet, or scroll on it. Size and Left, Centre, Right place the card, and you can drag it on the What others see picture with the mouse.</li>
           <li>What others see, under the controls, is your video as the call sees it, the right way round.</li>
         </ol>

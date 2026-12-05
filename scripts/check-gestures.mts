@@ -17,13 +17,15 @@ const check = (name: string, ok: boolean, detail = ''): void => {
 };
 
 const ASPECT = 16 / 9;
-type Pose = 'open' | 'pinch' | 'pinch-curled' | 'two' | 'fist';
+type Pose = 'open' | 'pinch' | 'pinch-curled' | 'two' | 'fist' | 'size';
 interface Key {
   t: number;
   pose: Pose;
   at: { x: number; y: number };
   lost?: boolean;
   angle?: number;
+  /** For the 'size' pose: thumb tip to index tip, in palm lengths. */
+  gap?: number;
 }
 interface Script {
   left: Key[];
@@ -42,7 +44,8 @@ function at(keys: Key[], t: number): Key | null {
   const b = keys[i + 1];
   if (!b || b.pose !== a.pose || a.lost || b.lost) return a;
   const u = (t - a.t) / (b.t - a.t);
-  return { ...a, at: { x: a.at.x + (b.at.x - a.at.x) * u, y: a.at.y + (b.at.y - a.at.y) * u } };
+  const gap = a.gap !== undefined && b.gap !== undefined ? a.gap + (b.gap - a.gap) * u : a.gap;
+  return { ...a, gap, at: { x: a.at.x + (b.at.x - a.at.x) * u, y: a.at.y + (b.at.y - a.at.y) * u } };
 }
 
 interface Frame {
@@ -519,7 +522,7 @@ for (const [name, pose] of [['an open flat hand', 'open'], ['a fist', 'fist']] a
         for (const [label, keys] of [['Left', script.left], ['Right', script.right]] as const) {
           const k = at(keys, t);
           if (!k || k.lost) continue;
-          hands.push(poseHand(k.pose, k.at, label, ASPECT, { palm: script.palm ?? 0.13 }));
+          hands.push(poseHand(k.pose, k.at, label, ASPECT, { palm: script.palm ?? 0.13, gap: k.gap }));
         }
         rig.push(ms, hands);
       }
@@ -539,7 +542,7 @@ for (const [name, pose] of [['an open flat hand', 'open'], ['a fist', 'fist']] a
 
   const opened = runDeck(openKeys(), 2.2, hidden());
   check('dashboard hands: pinching with both hands together and pulling apart opens the card between the hands', opened.card.visible && opened.events.includes('open') && Math.abs(opened.card.center.x - MID) < 0.03 && Math.abs(opened.card.center.y - 0.5) < 0.03, `${opened.modes.join('>')} at ${opened.card.center.x.toFixed(2)},${opened.card.center.y.toFixed(2)}`);
-  check('dashboard hands: its height comes from how far apart the hands are when it opens, and grows as they keep pulling', opened.card.size > 0.4 && opened.card.size <= DECK_TUNING.sizeMax && Math.abs(opened.card.size - DECK_TUNING.heightPerSpread * apart) < 0.08, opened.card.size.toFixed(2));
+  check('dashboard hands: it opens at the size it had (two hands only open it; pulling further does not resize it)', opened.card.size === 0.5, opened.card.size.toFixed(2));
   check('dashboard hands: with no file open, the same gesture does nothing', !runDeck(openKeys(), 2.2, { ...hidden(), ready: false }).card.visible);
 
   // two fingers up on one hand: the card follows that hand, as far as it goes
@@ -559,19 +562,51 @@ for (const [name, pose] of [['an open flat hand', 'open'], ['a fist', 'fist']] a
   const openHand = runDeck({ left: [{ t: 0, pose: 'open', at: L(0.6, 0.6) }, { t: 1.5, pose: 'open', at: L(1.2, 0.3) }], right: [{ t: 0, pose: 'fist', at: L(1.4, 0.6) }, { t: 1.5, pose: 'fist', at: L(1.0, 0.3) }] }, 1.8, shown(0.7, 0.5));
   check('dashboard hands: an open hand or a fist moving about does not move it', openHand.card.center.x === 0.7 && openHand.card.center.y === 0.5 && openHand.card.size === 0.6, openHand.modes.join('>'));
 
-  // both hands pinched: spreading makes it bigger, closing smaller, and it stays where it is
-  const pinchAt = (dx: number): { left: Key[]; right: Key[] } => ({
+  // both hands pinched, with the card showing: nothing (two hands only open it)
+  const twoPinch = (dx: number): { left: Key[]; right: Key[] } => ({
     left: [{ t: 0, pose: 'open', at: L(MID - 0.15, 0.6) }, { t: 0.2, pose: 'pinch', at: L(MID - 0.15, 0.6) }, { t: 0.7, pose: 'pinch', at: L(MID - 0.15, 0.6) }, { t: 1.6, pose: 'pinch', at: L(MID - 0.15 - dx, 0.6) }, { t: 2.0, pose: 'pinch', at: L(MID - 0.15 - dx, 0.6) }],
     right: [{ t: 0, pose: 'open', at: L(MID + 0.15, 0.6) }, { t: 0.2, pose: 'pinch', at: L(MID + 0.15, 0.6) }, { t: 0.7, pose: 'pinch', at: L(MID + 0.15, 0.6) }, { t: 1.6, pose: 'pinch', at: L(MID + 0.15 + dx, 0.6) }, { t: 2.0, pose: 'pinch', at: L(MID + 0.15 + dx, 0.6) }],
   });
-  const bigger = runDeck(pinchAt(0.075), 2.2, shown(0.5, 0.45, 0.5));
-  const smaller = runDeck(pinchAt(-0.075), 2.2, shown(0.5, 0.45, 0.5));
-  check('dashboard hands: both hands pinched and spread half as far again makes it half as tall again (0.5 -> 0.75)', bigger.events.includes('resize') && Math.abs(bigger.card.size - 0.75) < 0.04, bigger.card.size.toFixed(2));
-  check('dashboard hands: brought to half as far apart makes it half as tall (down to the smallest size)', Math.abs(smaller.card.size - Math.max(DECK_TUNING.sizeMin, 0.25)) < 0.04, smaller.card.size.toFixed(2));
-  check('dashboard hands: resizing does not move it', bigger.card.center.x === 0.5 && bigger.card.center.y === 0.45 && smaller.card.center.x === 0.5);
-  const sized = runDeck(pinchAt(0.05), 2.2, shown(0.5, 0.45, 0.5));
-  check('dashboard hands: the size follows the spread smoothly, without a jump when the pinch takes hold', Math.abs(sized.card.size - 0.5 * (0.4 / 0.3)) < 0.04 && sized.trail.every((s, i) => i === 0 || Math.abs(s.card.size - sized.trail[i - 1].card.size) < 0.05), sized.card.size.toFixed(3));
-  check('dashboard hands: the two-finger move and the pinch resize never happen together', !bigger.modes.includes('move') && !move.modes.includes('resize'));
+  const twoHands = runDeck(twoPinch(0.15), 2.2, shown(0.5, 0.45, 0.5));
+  check('dashboard hands: with the card showing, both hands pinched and spread does nothing to it (two hands only open it)', twoHands.card.size === 0.5 && twoHands.card.center.x === 0.5 && !twoHands.modes.includes('resize') && !twoHands.modes.includes('move'), twoHands.modes.join('>'));
+
+  // one hand, middle, ring and little fingers curled: the gap between thumb and index sets the size
+  const sizeKeys = (g0: number, g1: number, x = 1.2, y = 0.5): Key[] => [
+    { t: 0, pose: 'size', at: L(x, y), gap: g0 },
+    { t: 0.6, pose: 'size', at: L(x, y), gap: g0 },
+    { t: 1.6, pose: 'size', at: L(x, y), gap: g1 },
+    { t: 2.2, pose: 'size', at: L(x, y), gap: g1 },
+  ];
+  const want = (size: number, g0: number, g1: number): number => Math.min(DECK_TUNING.sizeMax, Math.max(DECK_TUNING.sizeMin, size + (g1 - g0 - Math.sign(g1 - g0) * DECK_TUNING.gapDeadband) * DECK_TUNING.sizePerGap));
+  const grow = runDeck({ left: sizeKeys(0.2, 0.7), right: [] }, 2.4, shown(0.5, 0.45, 0.5));
+  check('dashboard hands: thumb and index spread apart (other fingers curled) makes the card bigger', grow.events.includes('resize') && Math.abs(grow.card.size - want(0.5, 0.2, 0.7)) < 0.02, `${grow.modes.join('>')} ${grow.card.size.toFixed(3)} (want ${want(0.5, 0.2, 0.7).toFixed(3)})`);
+  const shrink = runDeck({ left: sizeKeys(0.8, 0.15), right: [] }, 2.4, shown(0.5, 0.45, 0.7));
+  check('dashboard hands: brought together makes it smaller', Math.abs(shrink.card.size - want(0.7, 0.8, 0.15)) < 0.02, `${shrink.card.size.toFixed(3)} (want ${want(0.7, 0.8, 0.15).toFixed(3)})`);
+  const closed = runDeck({ left: [{ t: 0, pose: 'size', at: L(1.2), gap: 0.5 }, { t: 0.6, pose: 'size', at: L(1.2), gap: 0.5 }, { t: 1.2, pose: 'size', at: L(1.2), gap: 0.08 }, { t: 1.3, pose: 'pinch-curled', at: L(1.2) }, { t: 2.0, pose: 'pinch-curled', at: L(1.2) }], right: [] }, 2.2, shown(0.5, 0.45, 0.6));
+  check('dashboard hands: closing all the way to a pinch (fingers curled) still counts, and makes it smaller, not something else', closed.card.size < 0.4 && !closed.modes.includes('move'), `${closed.modes.join('>')} ${closed.card.size.toFixed(2)}`);
+  check('dashboard hands: resizing does not move it', grow.card.center.x === 0.5 && grow.card.center.y === 0.45 && shrink.card.center.x === 0.5);
+  const big = runDeck({ left: sizeKeys(0.1, 1.4), right: [] }, 2.4, shown(0.5, 0.45, 0.8));
+  check('dashboard hands: it never grows past the largest size', big.card.size === DECK_TUNING.sizeMax, big.card.size.toFixed(3));
+  const steady = runDeck({ left: sizeKeys(0.45, 0.47), right: [] }, 2.4, shown(0.5, 0.45, 0.55));
+  check('dashboard hands: a tiny change of gap (jitter) does not resize it', steady.card.size === 0.55, steady.card.size.toFixed(3));
+  const startJump = runDeck({ left: sizeKeys(0.9, 0.9), right: [] }, 2.4, shown(0.5, 0.45, 0.4));
+  check('dashboard hands: making the shape with the fingers already wide apart does not resize it by itself (only changing the gap does)', startJump.card.size === 0.4, startJump.card.size.toFixed(3));
+  const flickSize: Key[] = [{ t: 0, pose: 'size', at: L(1.2), gap: 0.2 }, { t: 0.6, pose: 'size', at: L(1.2), gap: 0.2 }];
+  for (const f of [0.9, 1.1, 1.3]) {
+    const g = (t: number): number => 0.2 + 0.5 * Math.min(1, Math.max(0, (t - 0.6) / 1.0));
+    flickSize.push({ t: f - 0.05, pose: 'size', at: L(1.2), gap: g(f - 0.05) }, { t: f, pose: 'open', at: L(1.2) }, { t: f + 0.067, pose: 'size', at: L(1.2), gap: g(f + 0.067) });
+  }
+  flickSize.push({ t: 1.6, pose: 'size', at: L(1.2), gap: 0.7 }, { t: 2.2, pose: 'size', at: L(1.2), gap: 0.7 });
+  const flickR = runDeck({ left: flickSize, right: [] }, 2.4, shown(0.5, 0.45, 0.5));
+  check('dashboard hands: the shape flickering off for one reading mid-resize loses nothing', Math.abs(flickR.card.size - want(0.5, 0.2, 0.7)) < 0.03, flickR.card.size.toFixed(3));
+  const notSize = runDeck({ left: [{ t: 0, pose: 'open', at: L(1.2) }, { t: 1.5, pose: 'open', at: L(1.2) }], right: [{ t: 0, pose: 'fist', at: L(0.4) }, { t: 1.5, pose: 'fist', at: L(0.4) }] }, 1.8, shown(0.5, 0.45, 0.5));
+  const pinchOpenFingers = runDeck({ left: [{ t: 0, pose: 'pinch', at: L(1.2) }, { t: 1.5, pose: 'open', at: L(1.2) }, { t: 2.0, pose: 'pinch', at: L(1.2) }], right: [] }, 2.2, shown(0.5, 0.45, 0.5));
+  check('dashboard hands: an open hand, a fist, or a pinch with the other fingers out does not resize it', notSize.card.size === 0.5 && pinchOpenFingers.card.size === 0.5 && !notSize.modes.includes('resize') && !pinchOpenFingers.modes.includes('resize'), `${notSize.modes.join('>')} / ${pinchOpenFingers.modes.join('>')}`);
+  const bothFolded = runDeck({ left: sizeKeys(0.2, 0.7, 0.6), right: sizeKeys(0.2, 0.7, 1.2) }, 2.4, shown(0.5, 0.45, 0.5));
+  check('dashboard hands: with both hands in the shape it is not clear which means it, so it does not resize', bothFolded.card.size === 0.5, bothFolded.card.size.toFixed(3));
+  const moveThenSize = runDeck({ left: [{ t: 0, pose: 'two', at: L(0.6, 0.6) }, { t: 0.5, pose: 'two', at: L(0.6, 0.6) }, { t: 1.2, pose: 'two', at: L(0.8, 0.6) }, { t: 1.3, pose: 'size', at: L(0.8, 0.6), gap: 0.2 }, { t: 1.9, pose: 'size', at: L(0.8, 0.6), gap: 0.2 }, { t: 2.6, pose: 'size', at: L(0.8, 0.6), gap: 0.6 }, { t: 3.0, pose: 'size', at: L(0.8, 0.6), gap: 0.6 }], right: [] }, 3.2, shown(0.7, 0.5, 0.5));
+  check('dashboard hands: two fingers move it, then the same hand curling into the shape resizes it, one after the other', Math.abs(moveThenSize.card.center.x - 0.9) < 0.05 && moveThenSize.card.size > 0.6 && moveThenSize.modes.join('>').includes('move>') && moveThenSize.modes.includes('resize'), `${moveThenSize.modes.join('>')} at ${moveThenSize.card.center.x.toFixed(2)}, size ${moveThenSize.card.size.toFixed(2)}`);
+  check('dashboard hands: the two-finger move and the one-hand resize never happen together', !grow.modes.includes('move') && !move.modes.includes('resize'));
 }
 
 console.log(failed ? `\n${failed} FAILED` : '\nall passed');

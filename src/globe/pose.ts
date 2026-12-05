@@ -18,6 +18,8 @@ export const POSE_TUNING = {
   curled: 1.45,
   /** A hand pinching this tightly (thumb tip to index tip over palm length) is not showing two fingers. */
   pinchAbove: 0.6,
+  /** The resize hand (Meet dashboard): an index finger reaching at least this far is not curled into a fist. */
+  indexNotFist: 1.2,
 };
 
 function gap(lm: number[], a: number, b: number, aspect: number): number {
@@ -36,6 +38,15 @@ export function reach(lm: number[], aspect: number): Reach {
     ring: ratio(lm, 13, 16, aspect),
     pinky: ratio(lm, 17, 20, aspect),
   };
+}
+
+/**
+ * Middle, ring and little fingers curled, the index finger not (it can be straight or bent toward the thumb): the shape that
+ * resizes the Meet dashboard, by how far the thumb and index finger are apart. A fist (index curled too), an open hand and
+ * the two-finger pose are not it.
+ */
+export function isFolded(r: Reach): boolean {
+  return r.middle <= POSE_TUNING.curled && r.ring <= POSE_TUNING.curled && r.pinky <= POSE_TUNING.curled && r.index >= POSE_TUNING.indexNotFist;
 }
 
 /** Index and middle fingers straight, ring and pinky curled, and not pinching: the pose that spins the globe. */

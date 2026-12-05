@@ -197,7 +197,7 @@ try {
     const b = keys[i + 1];
     if (!b || b.pose !== a.pose) return a;
     const u = (t - a.t) / (b.t - a.t);
-    return { ...a, x: a.x + (b.x - a.x) * u, y: a.y + (b.y - a.y) * u };
+    return { ...a, x: a.x + (b.x - a.x) * u, y: a.y + (b.y - a.y) * u, gap: a.gap !== undefined && b.gap !== undefined ? a.gap + (b.gap - a.gap) * u : a.gap };
   };
   for (let t = 0; t <= 3.4; t += 0.066) {
     const hands = [];
@@ -329,7 +329,7 @@ try {
       const hands = [];
       for (const [label, keys] of [['Left', left], ['Right', right]]) {
         const k = at(keys, t);
-        if (k) hands.push(poseHand(k.pose, { x: k.x, y: k.y }, label, aspect));
+        if (k) hands.push(poseHand(k.pose, { x: k.x, y: k.y }, label, aspect, { gap: k.gap }));
       }
       await p.evaluate((h) => window.postMessage({ source: 'hand-globe-test', hands: h }, '*'), hands);
       await p.waitForTimeout(55);
@@ -339,6 +339,7 @@ try {
   let sawGlobe = false;
   const watchGlobe = setInterval(async () => { try { if ((await debug())?.visible) sawGlobe = true; } catch {} }, 150);
 
+  const sizeBeforeHide = (await dbg()).size;
   await clickIn('dashboard', 'Hide dashboard');
   await waitFor(p, () => window.__handGlobeDebug?.().deck.visible === false && window.__handGlobeDebug().deck.card === null);
   check('dashboard hands: with the Dashboard tab open, the hands go to the dashboard, not to the globe', (await debug()).route === 'dashboard');
@@ -352,7 +353,7 @@ try {
   const frameH = inCard.h;
   const wantX = (aspect - OX) * frameH; // the sent video is not mirrored
   check('dashboard hands: pinching with both hands together and pulling apart opens the dashboard between the hands (on the other side in the sent video)', dh.visible && !!dh.card && Math.abs(mid(dh.card).x - wantX) < 40 && Math.abs(mid(dh.card).y - 0.5 * frameH) < 30, dh.card ? `middle ${Math.round(mid(dh.card).x)},${Math.round(mid(dh.card).y)}; hands' middle in the video ${Math.round(wantX)},${0.5 * frameH}` : 'not open');
-  check('dashboard hands: and its height comes from how far apart the hands are', dh.size > 0.45 && dh.size <= 0.96, dh.size.toFixed(2));
+  check('dashboard hands: and it opens at the size it had before (two hands only open it)', Math.abs(dh.size - sizeBeforeHide) < 0.001, `${sizeBeforeHide.toFixed(2)} -> ${dh.size.toFixed(2)}`);
   await shot('meet-dashboard-hands-open');
 
   // two fingers up on the left hand: the card follows the hand
@@ -376,7 +377,7 @@ try {
   check('dashboard hands: two fingers up and moving the hand moves the card as far as the hand moved, through three one-reading flickers of the pose (0.3 across is 216 px the other way in the sent video, 0.1 up is 72 px up)', Math.abs(after2.x - before2.x + 0.3 * frameH) < 10 && Math.abs(after2.y - before2.y + 0.1 * frameH) < 10, `moved ${Math.round(after2.x - before2.x)}, ${Math.round(after2.y - before2.y)}`);
   check('dashboard hands: once moved by hand, it is no longer pinned to Left, Centre or Right', dh.place === null);
 
-  // both hands pinched and spread: bigger, in the same place
+  // both hands pinched and spread, with the card showing: nothing happens to it (two hands only open it)
   const size0 = dh.size;
   const before3 = mid(dh.card);
   const PX = M;
@@ -386,13 +387,30 @@ try {
     2.6,
   );
   await play([K(0, 'open', PX - 0.3, 0.8)], [K(0, 'open', PX + 0.3, 0.8)], 0.5); // let go
+  await p.waitForTimeout(500);
+  dh = await dbg();
+  check('dashboard hands: with it showing, both hands pinched and spread do nothing to it', Math.abs(dh.size - size0) < 0.001 && Math.abs(mid(dh.card).x - before3.x) < 3, `size ${size0.toFixed(2)} -> ${dh.size.toFixed(2)}`);
+
+  // one hand, middle, ring and little fingers curled: spreading the thumb and index finger makes it bigger, in the same place
+  const KG = (t, x, y, gap) => ({ t, pose: 'size', x, y, gap });
+  const SX = M + 0.5;
+  await play([KG(0, SX, 0.55, 0.2), KG(0.6, SX, 0.55, 0.2), KG(1.6, SX, 0.55, 0.7), KG(2.2, SX, 0.55, 0.7)], [], 2.4);
+  check('dashboard hands: while one hand resizes it, the panel says "Resizing the dashboard"', (await p.evaluate(() => document.getElementById('hand-globe-panel').shadowRoot.querySelector('.status-text').textContent)) === 'Resizing the dashboard', (await debug()).deckHands);
+  await play([K(0, 'open', SX, 0.55), K(0.5, 'open', SX, 0.55)], [], 0.6); // fingers out: let go
   await p.waitForTimeout(600);
   dh = await dbg();
   const after3 = mid(dh.card);
-  check('dashboard hands: both hands pinched and spread half as far again makes it half as tall again, and it stays where it was', Math.abs(dh.size / size0 - 1.5) < 0.12 || (size0 * 1.5 > 0.96 && dh.size > 0.94), `size ${size0.toFixed(2)} -> ${dh.size.toFixed(2)}`);
+  const wantSize = Math.min(0.96, size0 + (0.5 - 0.04) * 0.6);
+  check('dashboard hands: one hand with the other fingers curled, thumb and index spread from 0.2 to 0.7 palm lengths apart, makes it bigger by that much', Math.abs(dh.size - wantSize) < 0.03, `size ${size0.toFixed(2)} -> ${dh.size.toFixed(2)} (want ${wantSize.toFixed(2)})`);
   const atEdgeX = dh.card.x <= 0.05 * frameH || dh.card.x + dh.card.w >= inCard.w - 0.05 * frameH;
   const atEdgeY = dh.card.y <= 0.05 * frameH || dh.card.y + dh.card.h >= frameH - 0.05 * frameH;
   check('dashboard hands: resizing does not move it, except to pull the bigger card back inside the picture', (Math.abs(after3.x - before3.x) < 12 || atEdgeX) && (Math.abs(after3.y - before3.y) < 12 || atEdgeY), `${Math.round(before3.x)},${Math.round(before3.y)} -> ${Math.round(after3.x)},${Math.round(after3.y)}, card ${Math.round(dh.card.y)}..${Math.round(dh.card.y + dh.card.h)} of ${frameH}`);
+  const size1 = dh.size;
+  await play([KG(0, SX, 0.55, 0.8), KG(0.6, SX, 0.55, 0.8), KG(1.6, SX, 0.55, 0.3), KG(2.2, SX, 0.55, 0.3)], [], 2.4);
+  await play([K(0, 'open', SX, 0.55), K(0.5, 'open', SX, 0.55)], [], 0.6);
+  await p.waitForTimeout(600);
+  dh = await dbg();
+  check('dashboard hands: and bringing thumb and index together makes it smaller', Math.abs(dh.size - Math.max(0.3, size1 - (0.5 - 0.04) * 0.6)) < 0.03, `size ${size1.toFixed(2)} -> ${dh.size.toFixed(2)}`);
   // the globe's own opening gesture, made while the dashboard is showing: it must not open the globe over the dashboard
   await play(OL.map((k) => ({ ...k, x: k.x + 0.35 })), OR.map((k) => ({ ...k, x: k.x + 0.35 })), 3.4);
   await p.waitForTimeout(600);

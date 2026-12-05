@@ -76,6 +76,10 @@ export interface HandIn {
   /** Horizontal speed of the index fingertip, in picture heights per second, from several timestamped readings. */
   vx: number;
   palm: number;
+  /** Thumb tip to index tip, in palm lengths, right now (the Meet dashboard's resize). The globe does not use it. */
+  gap?: number;
+  /** Middle, ring and little fingers curled with the index finger free, right now (see pose.ts isFolded). */
+  folded?: boolean;
 }
 
 export interface GestureFrame {

@@ -74,11 +74,13 @@ The panel has two tabs, **Globe** and **Dashboard**. The Dashboard tab shows an 
 1. Drop an `.xlsx` on the panel, or press **Choose a file**, or **Try the sample** (a made-up sales dashboard, `public/sample-dashboard.xlsx`).
    Each visible sheet becomes a slide, in the order of Excel's tabs. Hidden sheets are left out, and the panel names them.
 2. Press **Show dashboard in my video**, or open it with your hands: pinch with both hands, bring them together, then pull them
-   apart; the card opens between your hands. The sheet appears on a white card, with its name and number above it. Showing the
+   apart; the card opens between your hands, at the size it had last. Two hands only open it. The sheet appears on a white card, with its name and number above it. Showing the
    dashboard puts the globe away.
    - **Move it:** hold up two fingers (index and middle) on one hand and move the hand; the card follows it. Lower the fingers to
      let go.
-   - **Resize it:** pinch with both hands and spread them (bigger) or bring them together (smaller). It stays where it is.
+   - **Resize it:** with one hand, curl the middle, ring and little fingers, then spread the thumb and index finger apart (bigger)
+     or bring them together (smaller). It stays where it is. An open hand, a fist, or a pinch with the other fingers out does not
+     resize it, and neither do both hands at once.
    - **The globe stays out of it:** while the dashboard is showing, or the Dashboard tab is open, the hands go only to the
      dashboard, so they cannot open, move or pick on the globe.
 3. **‹ ›** (or the arrow keys, with the panel focused) change sheet.
@@ -238,8 +240,8 @@ logo at the right end of the title band), the default side, the preview, next an
 chart, the zoom slider, dragging and scrolling on the thumbnail, size and place, that the hands' open gesture does not open the globe
 over it, a wrong file refused while the open slides stay, a file chosen with the file box and one dropped on the panel, the time it adds
 to a frame, and hiding it. With scripted hands: the Dashboard tab takes the hands from the globe; the opening gesture opens the card
-between the hands (at the mirrored place in the sent video); two fingers move it as far as the hand moves; both hands pinched resize it
-in place; the globe's opening gesture made over the showing dashboard does not open the globe; and dragging and scrolling on the
+between the hands (at the mirrored place in the sent video); two fingers move it as far as the hand moves; both hands pinched do nothing to
+it; one hand with the other fingers curled resizes it by the thumb-to-index gap, in place, both ways; the globe's opening gesture made over the showing dashboard does not open the globe; and dragging and scrolling on the
 preview move and resize it. `scripts/check-gestures.mts` checks the same gestures offline at camera rates, including letting go when
 the two fingers come down while the hand is still moving. Checks were run against deliberately broken builds (the hands not kept from the globe, and left and right
 swapped) and failed as they should.

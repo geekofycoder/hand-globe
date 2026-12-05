@@ -189,7 +189,7 @@ export function createPanel(actions: PanelActions, titles: string[], deckActions
     deckBody.hidden = t !== 'dashboard';
     foot.textContent = t === 'globe'
       ? 'Everyone in the call sees the globe. Your own preview in Meet is a mirror, so writing on it looks backwards.'
-      : 'Hands: pinch with both hands together, then pull them apart, to open it. Hold up two fingers and move your hand to move it. Pinch with both hands and spread or close them to resize it. While this tab is open, your hands do not reach the globe. Your own preview in Meet is a mirror; others see the writing the right way round.';
+      : 'Hands: pinch with both hands together, then pull them apart, to open it. Hold up two fingers and move your hand to move it. To resize it, curl your middle, ring and little fingers on one hand, then spread your thumb and index finger apart (bigger) or bring them together (smaller). While this tab is open, your hands do not reach the globe. Your own preview in Meet is a mirror; others see the writing the right way round.';
   }
 
   // ---- what others see: the video that is sent, not mirrored

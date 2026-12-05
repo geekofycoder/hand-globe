@@ -11,7 +11,7 @@ import { palmLength, pinchRatio } from '../common/hand-math.ts';
 import { Identity } from '../common/identity.ts';
 import type { Side, Sides } from '../common/identity.ts';
 import type { GestureFrame, HandIn } from './gestures.ts';
-import { isTwoFingers, reach } from './pose.ts';
+import { isFolded, isTwoFingers, reach } from './pose.ts';
 
 /** Fingertip readings older than this are dropped, and the speed is worked out from those in the last `SPEED_WINDOW_MS`. */
 const KEEP_MS = 400;
@@ -24,6 +24,8 @@ interface Side1 {
   pinched: boolean;
   held: boolean;
   two: boolean;
+  folded: boolean;
+  gap: number;
   pos: Vec2;
   vx: number;
   palm: number;
@@ -39,6 +41,8 @@ function fresh(): Side1 {
     pinched: false,
     held: false,
     two: false,
+    folded: false,
+    gap: 0,
     pos: { x: 0, y: 0 },
     vx: 0,
     palm: 0,
@@ -107,7 +111,10 @@ export class HandRig {
       s.pos = s.filter.filter(meet, tMs / 1000);
       s.palm = palmLength(lm, this.cameraAspect);
       s.pinched = s.detector.update(ratio);
-      s.two = isTwoFingers(reach(lm, this.cameraAspect), ratio);
+      const r = reach(lm, this.cameraAspect);
+      s.two = isTwoFingers(r, ratio);
+      s.folded = isFolded(r);
+      s.gap = Number.isFinite(ratio) ? ratio : 0;
       s.tracked = true;
       // Raw fingertip readings, not the filtered ones: the filter lags, and that shrinks the speed of a swipe.
       s.tips.push({ t: tMs, x: (1 - lm[24]) * this.viewAspect });
@@ -116,6 +123,7 @@ export class HandRig {
     } else {
       s.tracked = false;
       s.two = false;
+      s.folded = false;
       s.vx = 0;
     }
     s.held = s.grip.update(tMs, s.tracked, s.pinched);
@@ -137,6 +145,7 @@ export class HandRig {
         const s = this.state[side];
         s.tracked = false;
         s.two = false;
+        s.folded = false;
         s.vx = 0;
         s.held = s.grip.update(tMs, false, s.pinched);
       }
@@ -145,7 +154,7 @@ export class HandRig {
 
   private hand(side: Side): HandIn {
     const s = this.state[side];
-    return { tracked: s.tracked, held: s.held, pinched: s.tracked && s.pinched, two: s.two, pos: s.pos, vx: s.vx, palm: s.palm };
+    return { tracked: s.tracked, held: s.held, pinched: s.tracked && s.pinched, two: s.two, pos: s.pos, vx: s.vx, palm: s.palm, gap: s.gap, folded: s.tracked && s.folded };
   }
 
   frame(tMs: number): GestureFrame {
